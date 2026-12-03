@@ -26,6 +26,9 @@ pub struct Wall {
     #[serde(default)]
     pub busy: bool,
     pub now: Now,
+    /// The full-size still `wall` last handed to `on_change`, for the colors module.
+    #[serde(default)]
+    pub image: Option<String>,
 }
 
 impl Wall {

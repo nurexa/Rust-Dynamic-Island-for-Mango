@@ -47,6 +47,10 @@ A few also work from a terminal:
 ```sh
 island set scale 1.25      # 0.75 to 2
 island set blur on         # on, off, or auto (glass only)
+island set glass frosted   # clear, light, frosted or heavy
+island set tint accent     # neutral or accent
+island set colors vibrant  # palette, dominant, vibrant, brightest or muted
+island set seed bar        # what that color is for: bar, accent or both
 island set opacity 0.8     # or auto
 island set media off       # any add-on by name
 island preset light        # the basics; full brings the rest back
@@ -62,6 +66,28 @@ island starts.
 (wells, background, cards, the leading card, controls) as steps of contrast rather than
 fixed tints, so they stay apart and readable on black, white, pastel or neon alike.
 
+### Colors from the wallpaper
+
+`[colors] algorithm` picks one color from the wallpaper itself and puts it over the
+palette's: `dominant` (the color there's most of), `vibrant` (the most saturated one that
+covers at least 3% of it), `brightest` (the highest lightness times chroma among those) or
+`muted` (the most common soft one). `seed` says what it becomes: `bar` (the island's and
+the bar's background, the default), `accent`, or `both`. The same contrast rules apply to
+it, so a bright pick makes a light island with dark text. `palette`, the default, leaves
+the palette file as it is and reads nothing.
+
+The island reads the still that `wall` hands to `on_change` (with your own wallpaper
+setter, run `island wall /path/to/image` after it), once per wallpaper on a worker thread,
+and remembers it across restarts. A 1440p still takes about 60 ms there (a 4K JPEG 200 ms),
+its decoded pixels are freed straight away, and what's kept costs about 0.15 MB of PSS.
+Switching the algorithm reads nothing again. The
+`colors` panel module shows the swatches it found, what each algorithm would take, and
+chips to switch; add it to `panel` (Settings, Layout) next to `wallpaper`.
+
+`on_change` gets the algorithm too, so a matugen script can follow it: `{colors}` in the
+command and `$ISLAND_COLORS` in its environment are `palette`, `dominant`, `vibrant`,
+`brightest` or `muted`. Changing the algorithm runs `on_change` again on the last still.
+
 ### Blur
 
 The island draws itself see-through; Mango does the blurring. That needs `blur=1` and
@@ -69,6 +95,21 @@ The island draws itself see-through; Mango does the blurring. That needs `blur=1
 for all layers, so other see-through ones (launchers, notification daemons) blur too
 unless they have a `no_blur` rule. Without it glass is just see-through, and `island
 doctor` says so.
+
+`[ui] glass` sets how see-through it is while blurred, and `glass_tint` its color:
+`neutral` grey, or `accent`, leaning toward the palette's accent. An `opacity` you set
+wins over the level's. Text keeps 4.5:1 over a bright wallpaper at every level: on clear
+the island sinks darker to make room for it.
+
+| `glass` | Fill | Feel | Mango blur that suits it |
+|---|---|---|---|
+| `clear` | 55% | The wallpaper, recognisably | `blur_params_num_passes = 2`, `blur_params_radius = 4`, `blur_params_noise = 0.01` |
+| `light` (default) | 68% | As before this setting | Mango's defaults: `num_passes = 2`, `radius = 5` |
+| `frosted` | 76%, faint milky veil | Shapes, no detail | `blur_params_num_passes = 3`, `blur_params_radius = 6`, `blur_params_noise = 0.03` |
+| `heavy` | 86%, milkier | Only color comes through | `blur_params_num_passes = 4`, `blur_params_radius = 7`, `blur_params_noise = 0.04` |
+
+The blur's strength is Mango's, for every blurred layer at once, so the island doesn't
+change it; set the pair you like in Mango's config.
 
 ## What's in it
 
@@ -374,6 +415,7 @@ trait. [MODDING.md](MODDING.md) covers all of it, with worked examples.
 | `src/nightlight.rs` `src/privacy.rs` `src/timer.rs` | Gamma ramps, camera watch, pomodoro |
 | `src/claude.rs` `src/doctor.rs` | Claude Code hooks; `island doctor` |
 | `src/theme.rs` `src/icons.rs` `src/settings.rs` | Palette, icons, config, saved state |
+| `src/colors.rs` | Swatches from the wallpaper, and the algorithms that choose among them |
 
 Why it doesn't use the obvious approach in a few places:
 

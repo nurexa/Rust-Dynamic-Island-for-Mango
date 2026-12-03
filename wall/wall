@@ -70,6 +70,32 @@ def settings():
             "on_change": str(w.get("on_change", "")), "size": w.get("size", "")}
 
 
+COLORS = ("palette", "dominant", "vibrant", "brightest", "muted")
+
+
+def colors():
+    """The island's `[colors] algorithm`, or what `island set colors` chose over it: a choice
+    holds while the config still says what it said when the choice was made (src/settings.rs)."""
+    try:
+        algorithm = str(tomllib.loads(CONFIG.read_text()).get("colors", {}).get("algorithm", "palette"))
+    except (OSError, tomllib.TOMLDecodeError, AttributeError):
+        algorithm = "palette"
+    try:
+        for f in (STORE.parent / "state").read_text().splitlines():
+            f = f.split()
+            if len(f) == 4 and f[:2] == ["set", "colors"] and f[3] == algorithm:
+                algorithm = f[2]
+    except OSError:
+        pass
+    return algorithm if algorithm in COLORS else "palette"
+
+
+def hook_command(hook, img, algorithm):
+    """`{image}` is the still, quoted; `{colors}` the island's color algorithm. The island
+    fills in the same two when it runs the hook itself (src/colors.rs)."""
+    return hook.replace("{image}", shlex.quote(str(img))).replace("{colors}", algorithm)
+
+
 def sources():
     d = settings()["dir"]
     return sorted(p for p in d.iterdir() if p.is_file() and p.suffix.lower() in VIDEO | IMAGE) if d.is_dir() else []
@@ -101,7 +127,8 @@ def load():
     per = {n: v for n, v in dicts("per").items() if isinstance(v, dict)}
     return {"scope": "this" if s.get("scope") == "this" else "all", "global": dicts("global"), "per": per,
             "current": s.get("current") if isinstance(s.get("current"), str) else None,
-            "now": dicts("now"), "playing": dicts("playing") or None, "busy": BUSY.exists()}
+            "now": dicts("now"), "playing": dicts("playing") or None, "busy": BUSY.exists(),
+            "image": s.get("image") if isinstance(s.get("image"), str) else None}
 
 
 def effective(store, name):
@@ -422,14 +449,18 @@ def apply(block):
 
 
 def retheme(src, size):
-    """Hand the colour-theme hook a full-size still of the wallpaper (never with black bars)."""
-    hook = settings()["on_change"]
-    if not hook:
+    """Hand the colour-theme hook a full-size still of the wallpaper (never with black bars),
+    and tell the island where it is, so its colors module can read it."""
+    hook, algorithm = settings()["on_change"], colors()
+    if not hook and algorithm == "palette":
         return
     img = settings()["cache"] / f"{src.name}.still.png"
     if ffmpeg("-i", str(src), "-frames:v", "1", "-update", "1", "-vf", fit_filter("fill", *size), str(img)):
-        subprocess.Popen(hook.replace("{image}", shlex.quote(str(img))), shell=True, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
+        if hook:
+            subprocess.Popen(hook_command(hook, img, algorithm), shell=True, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, start_new_session=True,
+                             env={**os.environ, "ISLAND_COLORS": algorithm})
+        update(image=str(img))
 
 
 # ---- commands --------------------------------------------------------------
@@ -580,6 +611,18 @@ def selftest():
         os.utime(old, (1, 1))
         new.touch()
         assert is_fresh(new, old) and not is_fresh(old, new) and not is_fresh(tmp / "none", new)
+        # The color algorithm: the config's, a choice made over it while the config still says the
+        # same, and never an unknown word in a shell command.
+        assert colors() == "palette"
+        CONFIG.write_text(CONFIG.read_text() + '[colors]\nalgorithm = "dominant"\n')
+        STORE.parent.mkdir(parents=True, exist_ok=True)
+        (STORE.parent / "state").write_text("set colors vibrant dominant\n")
+        assert colors() == "vibrant"
+        (STORE.parent / "state").write_text("set colors vibrant palette\n")
+        assert colors() == "dominant"
+        (STORE.parent / "state").write_text("set colors ;rm dominant\n")
+        assert colors() == "palette"
+        assert hook_command("cp {image} x; a {colors}", Path("/c/it's.png"), "muted") == "cp '/c/it'\"'\"'s.png' x; a muted"
     stuck = subprocess.Popen(["sh", "-c", "trap '' TERM; exec sleep 30"])
     time.sleep(0.2)
     stop(stuck.pid)

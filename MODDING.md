@@ -47,6 +47,7 @@ disable = ["timer", "web"]    # or leave parts out wherever they appear (also "c
 | `status` | Network, battery, tray |
 | `bluetooth` | On/off switch, connected devices and their battery; hidden without an adapter |
 | `wallpaper` | Wallpaper fit, speed, fps, quality (needs `wallpaper_opt`) |
+| `colors` | The wallpaper's swatches, a chip per color algorithm and what the pick is for; on the panel, it reads the wallpaper even while `algorithm` is `palette` |
 
 | Sidebar sections | Shows |
 |---|---|
@@ -94,7 +95,8 @@ island doctor              # what works on this machine, and how to fix what doe
 island claude-setup        # add Claude Code's hooks (--undo takes them out)
 island style               # the next style; or pill, frame, notch, bar, glass, split, minimal
 island settings            # change any of this from the island: it edits config.toml, comments kept
-island set scale 1.25      # or blur, opacity, icons, hover, or any add-on: on, off
+island set scale 1.25      # or blur, glass, tint, colors, seed, opacity, icons, hover, or any add-on: on, off
+island wall ~/Pictures/w.png   # this still is the wallpaper now: the colors module reads it
 island preset light        # the basics; or full
 island sidebar             # open or close the sidebar
 ```
@@ -156,6 +158,29 @@ surface = "#0f1417"
 on_surface = "#dfe3e7"
 muted = "#8a9297"
 error = "#ffb4ab"
+```
+
+Or let the island pick one color from the wallpaper over those, and say how see-through
+the glass is:
+
+```toml
+[colors]
+algorithm = "vibrant"         # palette (reads nothing), dominant, vibrant, brightest or muted
+seed = "bar"                  # the background, "accent", or "both"
+
+[ui]
+glass = "frosted"             # clear, light, frosted or heavy, while blurred
+glass_tint = "accent"         # or neutral
+```
+
+Your own theme script can follow the same choice: `[wallpaper] on_change` gets it as
+`{colors}` and as `$ISLAND_COLORS`, and runs again when it changes. In `apply.sh`:
+
+```sh
+case "$ISLAND_COLORS" in
+  palette|"") matugen image "$1" ;;
+  *) matugen image "$1" --type scheme-vibrant ;;   # or whatever suits each one
+esac
 ```
 
 ## 3. Add a tool or a module with a script

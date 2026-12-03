@@ -2,11 +2,16 @@
 //! A choice is saved beside the state and holds until that setting's line in
 //! config.toml changes, the same as a style. This is `island set`; Settings writes the file.
 use crate::settings::{Blur, Config};
+use serde::{Serialize, de::DeserializeOwned};
 
 /// What's switched, by key, with what it can be. The first spelling is canonical.
 pub const LOOKS: &[(&str, &[&str])] = &[
     ("scale", &["0.75", "0.85", "1", "1.1", "1.25", "1.5", "1.75", "2"]),
     ("blur", &["auto", "on", "off"]),
+    ("glass", &["clear", "light", "frosted", "heavy"]),
+    ("tint", &["neutral", "accent"]),
+    ("colors", &["palette", "dominant", "vibrant", "brightest", "muted"]),
+    ("seed", &["bar", "accent", "both"]),
     ("opacity", &["auto", "1", "0.9", "0.8", "0.7", "0.6", "0.5"]),
     ("icons", &["solid", "outline"]),
     ("hover", &["on", "off"]),
@@ -54,11 +59,25 @@ pub fn is_part(name: &str) -> bool {
     PARTS.iter().any(|p| p.0 == name)
 }
 
+/// A config enum as config.toml spells it.
+fn word(v: impl Serialize) -> String {
+    serde_json::to_value(v).ok().and_then(|v| v.as_str().map(str::to_owned)).unwrap_or_default()
+}
+
+/// Its value spelled as in config.toml, or None.
+fn from_word<T: DeserializeOwned>(s: &str) -> Option<T> {
+    serde_json::from_value(serde_json::Value::from(s)).ok()
+}
+
 pub fn get(cfg: &Config, key: &str) -> Option<String> {
     let on = |b: bool| if b { "on" } else { "off" }.to_owned();
     let ui = &cfg.ui;
     Some(match key {
         "scale" => ui.scale.to_string(),
+        "glass" => word(ui.glass),
+        "tint" => word(ui.glass_tint),
+        "colors" => word(cfg.colors.algorithm),
+        "seed" => word(cfg.colors.seed),
         "blur" => match ui.blur {
             Blur::Auto => "auto".into(),
             Blur::On => "on".into(),
@@ -80,9 +99,16 @@ pub fn put(cfg: &mut Config, key: &str, value: &str) -> bool {
         "off" => Some(false),
         _ => None,
     };
+    match key {
+        "colors" => return from_word(value).map(|v| cfg.colors.algorithm = v).is_some(),
+        "seed" => return from_word(value).map(|v| cfg.colors.seed = v).is_some(),
+        _ => {}
+    }
     let ui = &mut cfg.ui;
     match key {
         "scale" => number(crate::scale::MIN, crate::scale::MAX).map(|v| ui.scale = v).is_some(),
+        "glass" => from_word(value).map(|v| ui.glass = v).is_some(),
+        "tint" => from_word(value).map(|v| ui.glass_tint = v).is_some(),
         "blur" => match value {
             "auto" => Some(Blur::Auto),
             "on" => Some(Blur::On),

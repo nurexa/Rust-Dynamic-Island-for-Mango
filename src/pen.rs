@@ -546,7 +546,7 @@ mod tests {
 
     #[test]
     fn cached_shaping_matches_a_fresh_shape() {
-        let (cfg, pal, mut icons) = (Config::default(), crate::theme::load(""), Icons::new());
+        let (cfg, pal, mut icons) = (Config::default(), crate::theme::build(&crate::theme::load(""), &Default::default()), Icons::new());
         let (_s, p) = Pen::new(200.0, 40.0, &cfg, &pal, crate::scale::Scale { buffer: 1, ui: 1.0 }, &mut icons).unwrap();
         let fresh = |s: &str| {
             p.prepare(s, &cfg.font, 12.5, Weight::Bold, -1.0);
