@@ -18,6 +18,7 @@ mod brightness;
 mod calendar;
 mod claude;
 mod clock;
+mod colors;
 pub mod custom;
 mod dash;
 mod header;
@@ -108,6 +109,7 @@ const PANEL: &[(&str, PanelModule)] = &[
     ("status", status::panel),
     ("bluetooth", bluetooth::panel),
     ("wallpaper", wallpaper::panel),
+    ("colors", colors::panel),
 ];
 
 /// How far a card reaches past the text on it, across and down, and the air between two.
@@ -143,7 +145,7 @@ fn seat(name: &str) -> (Seat, f64, f64) {
         "workspaces" => (Seat::Card, 1.0, 14.0),
         "audio" | "brightness" | "nightlight" => (Seat::Levels, 1.0, 2.0),
         "status" | "bluetooth" => (Seat::Links, 1.0, 12.0),
-        "wallpaper" => (Seat::Card, 1.0, 6.0),
+        "wallpaper" | "colors" => (Seat::Card, 1.0, 6.0),
         "notifications" => (Seat::Card, 1.0, 12.0),
         _ => (Seat::Card, 1.0, 4.0),
     }

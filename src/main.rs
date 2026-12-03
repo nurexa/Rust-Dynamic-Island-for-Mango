@@ -5,6 +5,7 @@ mod brightness;
 mod bus;
 mod calendar;
 mod canvas;
+mod colors;
 mod config_edit;
 mod claude;
 mod ddc;
@@ -124,6 +125,8 @@ pub enum Msg {
     Tray(Vec<bus::TrayItem>),
     Menu(usize, Vec<bus::MenuEntry>),
     Theme,
+    /// What's in a wallpaper still, read on a worker.
+    Colors(colors::Found),
     /// Processes with the camera open.
     Camera(Vec<String>),
     Battery(power::Battery),
@@ -163,7 +166,11 @@ pub struct Model {
     pub sidebar_open: bool,
     pub bluetooth: Option<bluetooth::State>,
     pub tray: Vec<(bus::TrayItem, Option<(ImageSurface, bool)>)>,
+    /// What's drawn with: the palette file's tokens, under the look and the wallpaper's color.
     pub pal: theme::Palette,
+    pub tokens: theme::Tokens,
+    /// The wallpaper's swatches, while something wants them.
+    pub colors: Option<colors::Found>,
     pub style: style::Style,
     pub palette: Option<Palette>,
     pub notes: notify::Center,
@@ -218,6 +225,8 @@ pub struct App {
     had_panel: bool,
     /// The range the calendar's loading or showing.
     calendar_range: Option<(i64, i64)>,
+    /// The still a worker is reading colors from.
+    colors_pending: Option<String>,
     under_pointer: Option<wl_surface::WlSurface>,
     model: Model,
     icons: Icons,
@@ -369,7 +378,11 @@ impl App {
             self.model.weather = None;
             weather::spawn(&cfg.weather, self.tx.clone());
         }
+        let algorithm_changed = cfg.colors.algorithm != self.cfg.colors.algorithm;
         self.cfg = cfg;
+        if algorithm_changed {
+            self.rerun_on_change();
+        }
         if remake {
             self.rebuild_surfaces(style);
         }
@@ -378,12 +391,73 @@ impl App {
         }
         self.model.can_capture = !self.cfg.visualizer.is_empty() && tools::on_path("parec");
         self.load_calendar();
-        self.model.pal = theme::load(&self.cfg.palette);
+        self.model.tokens = theme::load(&self.cfg.palette);
+        self.want_colors();
+        self.model.pal = self.palette();
         self.model.brightness = brightness::read(&self.cfg.commands);
         self.model.night.configure(&self.cfg.nightlight);
         self.night_apply();
         self.start_feeds();
         self.all(true, true);
+    }
+
+    /// The palette for this config, style and wallpaper.
+    fn palette(&self) -> theme::Palette {
+        let picked = self.model.colors.as_ref().and_then(|c| c.pick(self.cfg.colors.algorithm));
+        theme::build(&self.model.tokens, &theme::Look::of(&self.cfg, self.model.style, picked))
+    }
+
+    fn retheme(&mut self) {
+        let pal = self.palette();
+        if pal != self.model.pal {
+            self.model.pal = pal;
+            self.all(true, true);
+        }
+    }
+
+    /// Something uses the wallpaper's colors: an algorithm other than the palette's, or the module.
+    fn colors_wanted(&self) -> bool {
+        self.cfg.colors.algorithm != settings::Algorithm::Palette || self.cfg.uses("colors")
+    }
+
+    /// Read the wallpaper's colors if something wants them and they aren't read yet;
+    /// let them go if nothing does.
+    fn want_colors(&mut self) {
+        if !self.colors_wanted() {
+            self.model.colors = None;
+            return;
+        }
+        let Some(image) = self.state.image.clone() else { return };
+        let have = self.model.colors.as_ref().is_some_and(|c| c.image == image);
+        if !have && self.colors_pending.as_ref() != Some(&image) {
+            self.colors_pending = Some(image.clone());
+            colors::spawn(image, self.tx.clone());
+        }
+    }
+
+    /// A new wallpaper still, from `wall` or `island wall <image>`: remembered, and read
+    /// again even under the same name, since a script may reuse one path.
+    fn new_wallpaper(&mut self, image: String) {
+        self.state.image = Some(image);
+        self.model.colors = None;
+        self.colors_pending = None;
+        self.save();
+        self.want_colors();
+    }
+
+    /// The algorithm changed: run `[wallpaper] on_change` on the last still, so scripts
+    /// that follow `{colors}` or `$ISLAND_COLORS` (matugen's, say) can follow it.
+    fn rerun_on_change(&self) {
+        let (cmd, Some(image)) = (&self.cfg.wallpaper.on_change, &self.state.image) else { return };
+        if cmd.is_empty() {
+            return;
+        }
+        let algorithm = prefs::get(&self.cfg, "colors").unwrap_or_default();
+        let child = Command::new("sh").arg("-c").arg(colors::hook(cmd, image, &algorithm)).env("ISLAND_COLORS", &algorithm)
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        if let Ok(mut child) = child {
+            thread::spawn(move || child.wait());
+        }
     }
 
     fn choose(&mut self, choices: &[(&str, &str)]) {
@@ -438,6 +512,8 @@ impl App {
         self.model.notes.cancel_reply(Instant::now());
         self.save();
         self.model.style = style;
+        // How see-through it is, and so the glass's colors, go with the style.
+        self.model.pal = self.palette();
         // New surfaces, so the edges are always under the island.
         self.under_pointer = None;
         self.drop_sidebar();
@@ -966,9 +1042,20 @@ impl App {
                 }
             }
             Msg::Theme => {
-                if let Some(pal) = theme::reload(&self.cfg.palette) {
-                    self.model.pal = pal;
-                    self.all(true, true);
+                if let Some(tokens) = theme::reload(&self.cfg.palette) {
+                    self.model.tokens = tokens;
+                    self.retheme();
+                }
+            }
+            Msg::Colors(found) => {
+                if self.colors_pending.as_ref() == Some(&found.image) {
+                    self.colors_pending = None;
+                }
+                if self.state.image.as_ref() == Some(&found.image) && self.colors_wanted() {
+                    self.model.colors = Some(found);
+                    self.retheme();
+                    // The module's swatches, even when the pick didn't change.
+                    self.all(false, true);
                 }
             }
             Msg::Command(c) => self.command(&c),
@@ -992,6 +1079,9 @@ impl App {
             "settings" => self.open_palette(Some("settings")),
             "wall" => {
                 let wall = modules::wallpaper::load();
+                if let Some(image) = wall.as_ref().and_then(|w| w.image.clone()).filter(|i| self.state.image.as_ref() != Some(i)) {
+                    self.new_wallpaper(image);
+                }
                 if wall != self.model.wall {
                     self.model.wall = wall;
                     self.all(false, true);
@@ -1022,6 +1112,7 @@ impl App {
                     None => eprintln!("island: no style called {name}"),
                 },
                 Some(("nightlight", arg)) => self.night_command(arg),
+                Some(("wall", image)) => self.new_wallpaper(image.to_owned()),
                 Some(("set", rest)) => match rest.split_once(' ') {
                     Some((key, value)) => self.choose(&[(key, value)]),
                     None => eprintln!("island: set what to what?"),
@@ -2043,10 +2134,16 @@ fn main() {
                 eprintln!("island: styles are {}", style::Style::ALL.map(style::Style::name).join(", "));
                 std::process::exit(2);
             }
+            // A still to read colors from, as the island sees the path rather than this shell.
+            "wall" if args.len() > 1 => {
+                let path = args[1..].join(" ");
+                let path = std::fs::canonicalize(&path).map_or(path, |p| p.to_string_lossy().into_owned());
+                run_client(&format!("wall {path}"))
+            }
             "pin" | "toggle" | "tuck" | "reset" | "reload" | "wall" | "quit" | "dnd" | "open" | "close" | "shot" | "timer" | "audio" | "nightlight" | "style" | "sidebar" | "settings" | "set" | "preset" => run_client(&args.join(" ")),
             _ => {}
         }
-        eprintln!("usage: island [pin|tuck|reset|reload|style [name]|settings|set <key> <value>|preset <light,full>|sidebar|wall|quit|dnd|close|open [tool]|shot <kind>|timer [start|toggle|stop|skip|<minutes>]|nightlight [on|off|toggle]|audio|doctor|claude-setup [--undo]|dmenu [-p prompt]]");
+        eprintln!("usage: island [pin|tuck|reset|reload|style [name]|settings|set <key> <value>|preset <light,full>|sidebar|wall [image]|quit|dnd|close|open [tool]|shot <kind>|timer [start|toggle|stop|skip|<minutes>]|nightlight [on|off|toggle]|audio|doctor|claude-setup [--undo]|dmenu [-p prompt]]");
         std::process::exit(2);
     }
 
@@ -2081,6 +2178,7 @@ fn main() {
     let cfg_notifications = cfg.notifications;
     watch_theme(&cfg.palette, tx.clone());
     let night = nightlight::Night::new(&globals, &qh, &cfg.nightlight, state.night, state.warmth);
+    let tokens = theme::load(&cfg.palette);
     let mut app = App {
         registry: RegistryState::new(&globals),
         seat: SeatState::new(&globals, &qh),
@@ -2106,12 +2204,14 @@ fn main() {
         capture_retry: None,
         had_panel: false,
         calendar_range: None,
+        colors_pending: None,
         under_pointer: None,
         model: Model { monitors: Vec::new(), clients: Vec::new(), custom: HashMap::new(), weather: None, wm: wm.name(), sys: sys::Snapshot::default(),
                        audio: None, brightness: brightness::read(&cfg.commands), media: None, art_small: None, art_large: None, net: net::State::Unknown, bluetooth: None,
                        radio: None, levels: [0.0; viz::BANDS], calendar: Default::default(), sidebar_open: false,
                        can_capture: !cfg.visualizer.is_empty() && tools::on_path("parec"),
-                       tray: Vec::new(), pal: theme::load(&cfg.palette), style: state.style(cfg.style), palette: None,
+                       tray: Vec::new(), style: state.style(cfg.style), palette: None,
+                       tokens, colors: None, pal: theme::build(&tokens, &theme::Look::of(&cfg, state.style(cfg.style), None)),
                        notes: notify::Center::new(state.dnd),
                        wall: modules::wallpaper::load(), timer: None,
                        camera: Vec::new(), audio_open: false, battery: None, flash_power: false, battery_warned: 100,
@@ -2140,6 +2240,10 @@ fn main() {
 
 
     app.start_feeds();
+    if app.state.image.is_none() {
+        app.state.image = app.model.wall.as_ref().and_then(|w| w.image.clone());
+    }
+    app.want_colors();
 
     while !app.quit {
         let wait = app.next_deadline().saturating_duration_since(Instant::now());

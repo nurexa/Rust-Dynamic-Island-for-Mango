@@ -30,11 +30,18 @@ disable = []                      # parts to leave out wherever they appear; `is
 solid_icons = true                # false: outlines, solid only for what is on
 scale = 1.0                       # 0.75 to 2: the size of all of it
 blur = "auto"                     # "on", "off", or "auto" for the glass style. The compositor does the blurring: see README
-# opacity = 0.8                   # 0.3 to 1; unset is the style's own
+glass = "light"                   # while blurred: "clear", "light", "frosted" (a faint veil) or "heavy"
+glass_tint = "neutral"            # "neutral" grey glass, or "accent" to lean it toward the palette's accent
+# opacity = 0.8                   # 0.3 to 1; unset is the style's own, or the glass level's
 hover_open = true                 # false: the panel opens only on click or the pin key
 hover_open_ms = 130               # delay before hover opens it
 hover_close_ms = 280              # delay before leaving closes it
 hover_sidebar = true              # resting on the middle of the frame's right border opens the sidebar
+
+[colors]
+# One color picked from the wallpaper (the still `on_change` gets, or `island wall <image>`).
+algorithm = "palette"             # "palette" reads nothing; or "dominant", "vibrant", "brightest", "muted"
+seed = "bar"                      # what it becomes: "bar" (the background), "accent" or "both"
 
 [calendar]
 dir = ""                          # a folder of .ics files (vdirsyncer's, or exports) for dots and what's next; never the network
@@ -104,7 +111,8 @@ thumb = ""                        # thumbnail path, with {file} as the file's na
 set = ""                          # runs on choosing one, with {path} as the file
 # Read by `wall` (wall/wall), the engine behind wallpaper_opt:
 size = ""                         # "2560x1440" to override the monitor size it detects
-on_change = ""                    # shell command on each new wallpaper; {image} is a full-size still
+on_change = ""                    # shell command on each new wallpaper; {image} is a full-size still, {colors} and
+                                  # $ISLAND_COLORS the [colors] algorithm. Runs again when the algorithm changes
 
 # A palette tool made of two commands. Add its name to `tools`.
 # [[tool]]

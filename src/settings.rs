@@ -305,12 +305,58 @@ pub enum Blur {
     Off,
 }
 
+/// How see-through blurred backgrounds are. The heavier ones carry a faint milky veil.
+#[derive(serde::Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Glass {
+    Clear,
+    Light,
+    Frosted,
+    Heavy,
+}
+
+impl Glass {
+    /// How solid the fill is. Clear's is the least that keeps text 4.5:1 over a bright
+    /// wallpaper, once theme.rs has sunk the island toward black to make it so.
+    pub fn alpha(self) -> f64 {
+        match self {
+            Glass::Clear => 0.55,
+            Glass::Light => 0.68,
+            Glass::Frosted => 0.76,
+            Glass::Heavy => 0.86,
+        }
+    }
+
+    /// How far a dark island is lifted toward white: frost, as one flat fill.
+    pub fn veil(self) -> f64 {
+        match self {
+            Glass::Clear | Glass::Light => 0.0,
+            Glass::Frosted => 0.07,
+            Glass::Heavy => 0.14,
+        }
+    }
+}
+
+/// What color see-through glass is.
+#[derive(serde::Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Tint {
+    /// Grey to black: the palette's surface without its hue.
+    Neutral,
+    /// The surface leaning toward the accent, so the glass carries the wallpaper's hue.
+    Accent,
+}
+
 /// Look and feel switches.
 #[derive(serde::Serialize, Deserialize, Debug, Clone)]
 #[serde(default)]
 pub struct Ui {
     /// See-through, so a compositor that blurs layers has something to blur.
     pub blur: Blur,
+    /// How see-through it is while blurred.
+    pub glass: Glass,
+    /// What color see-through glass is.
+    pub glass_tint: Tint,
     /// How solid backgrounds are. Unset is the style's own.
     pub opacity: Option<f64>,
     /// The island's own icons are solid, like the apps' glyphs. Off draws outlines,
@@ -328,7 +374,47 @@ pub struct Ui {
 
 impl Default for Ui {
     fn default() -> Self {
-        Ui { blur: Blur::Auto, opacity: None, solid_icons: true, scale: 1.0, hover_open: true, hover_sidebar: true, hover_open_ms: 130, hover_close_ms: 280 }
+        Ui { blur: Blur::Auto, glass: Glass::Light, glass_tint: Tint::Neutral, opacity: None, solid_icons: true, scale: 1.0, hover_open: true, hover_sidebar: true, hover_open_ms: 130, hover_close_ms: 280 }
+    }
+}
+
+/// How a color is chosen from the wallpaper. Palette leaves the palette file as it is,
+/// and then nothing is read.
+#[derive(serde::Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Algorithm {
+    Palette,
+    /// The most common color.
+    Dominant,
+    /// The most saturated one that covers a meaningful part of it.
+    Vibrant,
+    /// The highest lightness times chroma among those.
+    Brightest,
+    /// The most common soft one: some color, nothing loud.
+    Muted,
+}
+
+/// What the chosen color becomes.
+#[derive(serde::Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum Seed {
+    /// The island's background, the bar's and the frame's.
+    Bar,
+    Accent,
+    Both,
+}
+
+/// A color picked from the wallpaper over the palette's (src/colors.rs).
+#[derive(serde::Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[serde(default)]
+pub struct Colors {
+    pub algorithm: Algorithm,
+    pub seed: Seed,
+}
+
+impl Default for Colors {
+    fn default() -> Self {
+        Colors { algorithm: Algorithm::Palette, seed: Seed::Bar }
     }
 }
 
@@ -342,6 +428,7 @@ pub struct Config {
     pub icon_style: IconStyle,
     pub clock: String,
     pub palette: String,
+    pub colors: Colors,
     /// Module order in the pill and the panel. See src/modules/mod.rs.
     pub pill: Vec<String>,
     pub panel: Vec<String>,
@@ -387,6 +474,7 @@ impl Default for Config {
             icon_style: IconStyle::Glyph,
             clock: "%I:%M %p".into(),
             palette: "~/.config/theme/generated/colors.toml".into(),
+            colors: Colors::default(),
             pill: list(&["media", "workspaces", "claude", "timer", "network", "privacy", "battery", "clock"]),
             panel: list(&["header", "clock", "calendar", "stats", "weather", "about", "timer", "media", "notifications", "audio", "brightness", "nightlight", "status", "bluetooth"]),
             sidebar: list(&["media", "calendar", "controls", "notifications"]),
@@ -487,7 +575,7 @@ impl Config {
     /// How solid backgrounds are in this style.
     pub fn alpha(&self, style: Style) -> f64 {
         self.ui.opacity.unwrap_or(match () {
-            _ if self.blurred(style) => 0.68,
+            _ if self.blurred(style) => self.ui.glass.alpha(),
             _ if style == Style::Glass => 0.88,
             _ => 1.0,
         })
@@ -512,6 +600,8 @@ pub struct State {
     pub style: Option<(Style, Style)>,
     /// Other settings chosen on the island: key -> the choice, and what config.toml said then.
     pub chosen: BTreeMap<String, (String, String)>,
+    /// The wallpaper as a still, as last handed to `on_change`: what colors are read from.
+    pub image: Option<String>,
 }
 
 impl State {
@@ -548,6 +638,11 @@ impl State {
     pub fn parse(src: &str) -> Self {
         let mut s = State::default();
         for line in src.lines() {
+            // A path can have spaces: it's the rest of the line.
+            if let Some(path) = line.strip_prefix("image ").filter(|p| !p.is_empty()) {
+                s.image = Some(path.into());
+                continue;
+            }
             let f: Vec<&str> = line.split_whitespace().collect();
             match f[..] {
                 ["pos", name, x, y] => {
@@ -595,6 +690,9 @@ impl State {
         }
         for (key, (choice, base)) in &self.chosen {
             out += &format!("set {key} {choice} {base}\n");
+        }
+        if let Some(path) = self.image.as_ref().filter(|p| !p.contains('\n')) {
+            out += &format!("image {path}\n");
         }
         out
     }
@@ -662,7 +760,7 @@ mod tests {
 
     #[test]
     fn state_round_trips_and_ignores_garbage() {
-        let mut s = State { pinned: true, night: true, warmth: Some(3200), ..Default::default() };
+        let mut s = State { pinned: true, night: true, warmth: Some(3200), image: Some("/walls/a b.png".into()), ..Default::default() };
         s.pos.insert("DP-2".into(), (640.5, 900.0));
         assert_eq!(State::parse(&s.render()), s);
         assert_eq!(State::parse("pos DP-2 x y\nnonsense\n\n"), State::default());
