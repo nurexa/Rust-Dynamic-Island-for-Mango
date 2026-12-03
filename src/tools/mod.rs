@@ -31,7 +31,7 @@ pub mod screenshot;
 #[cfg(feature = "wallpaper")]
 mod wallpaper;
 #[cfg(feature = "wifi")]
-mod wifi;
+pub mod wifi;
 #[cfg(feature = "windows")]
 mod windows;
 
@@ -119,8 +119,20 @@ pub enum Tail {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Then {
     #[cfg(feature = "wifi")]
-    WifiPassword(String),
+    Wifi(wifi::Step),
     Setting(Field),
+}
+
+impl Then {
+    /// What a text field leads to when it isn't the last: another field, or a list.
+    #[cfg_attr(not(feature = "wifi"), allow(unused_variables))]
+    pub fn next(&self, text: &str) -> Option<Act> {
+        match self {
+            #[cfg(feature = "wifi")]
+            Then::Wifi(step) => step.next(text),
+            Then::Setting(_) => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -376,8 +388,8 @@ pub fn run_task(task: Task, ctx: Ctx, tx: Tx) {
 pub fn run_then(then: Then, text: String, tx: Tx) {
     match then {
         #[cfg(feature = "wifi")]
-        Then::WifiPassword(ssid) => {
-            thread::spawn(move || wifi::connect_with_password(&ssid, &text, &tx));
+        Then::Wifi(step) => {
+            thread::spawn(move || wifi::finish(step, &text, &tx));
         }
         Then::Setting(_) => drop((text, tx)), // saved on the UI thread, where the config is
     }

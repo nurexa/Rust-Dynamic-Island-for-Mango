@@ -13,7 +13,8 @@ const ICON: f64 = 18.0;
 const BUTTON: f64 = 28.0;
 const PERSISTENT_TAGS: u32 = 5; // as in the panel, so dots don't jump
 const TAG_ICONS: usize = 3;
-const TRAY: usize = 8;
+/// The rail keeps this much for the workspaces however full the tray gets.
+const TAGS_ROOM: f64 = 130.0;
 
 struct Button {
     icon: &'static str,
@@ -69,21 +70,48 @@ fn state(c: &Ctx) -> Vec<Button> {
     list
 }
 
-fn tray(p: &mut Pen, c: &Ctx, i: usize, x: f64, y: f64) {
+/// One tray icon in a square `slot` wide.
+fn tray(p: &mut Pen, c: &Ctx, i: usize, x: f64, y: f64, slot: f64) {
     let (item, icon) = &c.m.tray[i];
-    let at = (BUTTON - ICON) / 2.0;
+    let size = (slot * 0.64).round();
+    let at = (slot - size) / 2.0;
     match icon {
-        Some((img, false)) => p.image(img, x + at, y + at, ICON, 1.0),
+        Some((img, false)) => p.image(img, x + at, y + at, size, 1.0),
         Some((mask, true)) => {
-            let s = mask.width() as f64 / ICON;
+            let s = mask.width() as f64 / size;
             mask.set_device_scale(s, s);
             p.set(p.pal.fg, 1.0);
             let _ = p.cr.mask_surface(mask, x + at, y + at);
         }
-        None => p.letter(&item.title, ICON, x + at, y + at, 1.0),
+        None => p.letter(&item.title, size, x + at, y + at, 1.0),
     }
-    p.regions.push(Region::new((x, y, BUTTON, BUTTON), 9.0, Action::TrayClick(i))
-        .right(Action::TrayRight(i)).middle(Action::TrayMiddle(i)));
+    p.regions.push(Region::new((x, y, slot, slot), slot / 3.0, Action::TrayClick(i))
+        .right(Action::TrayRight(i)).middle(Action::TrayMiddle(i)).tip(item.title.clone()));
+}
+
+/// The slot that stands in for the icons there was no room for: it opens the
+/// panel, whose status row has all of them.
+fn more(p: &mut Pen, hidden: usize, x: f64, y: f64, slot: f64) {
+    let size = (slot * 0.64).round();
+    p.icon("keyboard_arrow_down", false, size, x + (slot - size) / 2.0, y + (slot - size) / 2.0, p.pal.fg, 1.0);
+    p.regions.push(Region::new((x, y, slot, slot), slot / 3.0, Action::TrayMore).tip(format!("{hidden} more")));
+}
+
+/// How many of `n` tray icons get a slot of their own when `slots` fit, and whether
+/// the last slot has to be the way to the rest instead.
+fn tray_fit(n: usize, slots: usize) -> (usize, bool) {
+    if n <= slots { (n, false) } else { (slots.saturating_sub(1), slots > 0) }
+}
+
+/// How many of `extras`, in the order they're given up, have to go so that `need`
+/// and what's left of them fit in `room`.
+fn shed(room: f64, need: f64, extras: &[f64]) -> usize {
+    let mut used = need + extras.iter().sum::<f64>();
+    extras.iter().take_while(|w| {
+        let over = used > room;
+        used -= *w;
+        over
+    }).count()
 }
 
 /// An app id as a name: `org.gnome.Nautilus` reads Nautilus.
@@ -201,9 +229,16 @@ pub fn rail(p: &mut Pen, c: &Ctx, height: f64) {
         end -= 8.0;
     }
     if has(&cfg.panel, "status") {
-        for i in (0..c.m.tray.len().min(TRAY)).rev() {
+        let keep = if has(&cfg.pill, "workspaces") { TAGS_ROOM } else { 12.0 };
+        let slots = ((end - top - keep) / BUTTON).max(0.0) as usize;
+        let (count, over) = tray_fit(c.m.tray.len(), slots);
+        for i in (0..count).rev() {
             end -= BUTTON;
-            tray(p, c, i, x, end);
+            tray(p, c, i, x, end, BUTTON);
+        }
+        if over {
+            end -= BUTTON;
+            more(p, c.m.tray.len() - count, x, end, BUTTON);
         }
     }
 
@@ -226,8 +261,9 @@ pub fn rail(p: &mut Pen, c: &Ctx, height: f64) {
     }
 }
 
-/// The two ends of the bar. Its middle is the island.
-pub fn bar(p: &mut Pen, c: &Ctx, width: f64) {
+/// The two ends of the bar. Its middle, `keep`, is the island's: it paints over
+/// that stretch, so nothing here may reach into it.
+pub fn bar(p: &mut Pen, c: &Ctx, width: f64, keep: (f64, f64)) {
     let cfg = c.cfg;
     let y = (crate::style::BAR - BUTTON) / 2.0;
     let mut x = 8.0;
@@ -261,16 +297,19 @@ pub fn bar(p: &mut Pen, c: &Ctx, width: f64) {
     }
     if has(&cfg.panel, "status") {
         end -= 6.0;
-        for i in (0..c.m.tray.len().min(TRAY)).rev() {
+        let slots = ((end - keep.1 - GAP) / BUTTON).max(0.0) as usize;
+        let (count, over) = tray_fit(c.m.tray.len(), slots);
+        for i in (0..count).rev() {
             end -= BUTTON;
-            tray(p, c, i, end, y);
+            tray(p, c, i, end, y, BUTTON);
+        }
+        if over {
+            end -= BUTTON;
+            more(p, c.m.tray.len() - count, end, y, BUTTON);
         }
     }
 }
 
-/// Either side of the middle that's kept clear for the island's capsule.
-/// ponytail: a fixed half; measure the island's if long workspace rows ever reach the chips.
-const MIDDLE: f64 = 190.0;
 const CHIP: f64 = 24.0;
 const GAP: f64 = 6.0;
 
@@ -293,7 +332,8 @@ fn chip(p: &mut Pen, x: f64, icon: Option<&'static str>, words: &str, most: f64)
 }
 
 /// The glass bar's two outer groups: what's in front, and the state of the machine.
-pub fn glass(p: &mut Pen, c: &Ctx, width: f64) {
+/// `keep` is the island's stretch in the middle, as in `bar`.
+pub fn glass(p: &mut Pen, c: &Ctx, width: f64, keep: (f64, f64)) {
     let (cfg, m, pal) = (c.cfg, c.m, p.pal);
     let bar = crate::style::BAR;
     let (top, cy) = ((bar - CHIP) / 2.0, bar / 2.0);
@@ -301,7 +341,7 @@ pub fn glass(p: &mut Pen, c: &Ctx, width: f64) {
         p.regions.push(Region::new((x, top, w, CHIP), CHIP / 2.0, left).right(right));
     };
 
-    let (mut x, limit) = (GAP, width / 2.0 - MIDDLE);
+    let (mut x, limit) = (GAP, keep.0 - GAP);
     if !cfg.tools.is_empty() {
         let w = chip(p, x, Some("search"), "", 0.0);
         target(p, x, w, Action::Cmd("open".into()), Action::Open("settings"));
@@ -330,7 +370,7 @@ pub fn glass(p: &mut Pen, c: &Ctx, width: f64) {
     }
 
     // From the far end in, so running short of room drops from the middle outwards.
-    let (mut end, limit) = (width - GAP, width / 2.0 + MIDDLE);
+    let (mut end, limit) = (width - GAP, keep.1 + GAP);
     if has(&cfg.tools, "power") {
         end -= CHIP + 8.0;
         let w = chip(p, end, Some("power_settings_new"), "", 0.0);
@@ -349,13 +389,25 @@ pub fn glass(p: &mut Pen, c: &Ctx, width: f64) {
         target(p, end, w, if cfg.sidebar.is_empty() { Action::Pin } else { Action::Sidebar }, Action::Pin);
         end -= GAP;
     }
-    if !cfg.sidebar.is_empty() && end - BUTTON > limit {
+    // The tray, all of it, before the extras: the volume's level and the sidebar
+    // button (the clock opens the sidebar too) go first when it's short of room.
+    let state = state(c);
+    let level = m.audio.as_ref().filter(|_| has(&cfg.panel, "audio") && !state.is_empty()).map(|a| format!("{}%", a.volume));
+    let level_w = level.as_ref().map_or(0.0, |s| p.width(s, 12.0, Weight::Semibold) + 4.0);
+    let pct = m.battery.as_ref().filter(|_| has(&cfg.pill, "battery")).map(|b| format!("{:.0}%", b.pct));
+    let batt_w = pct.as_ref().map_or(0.0, |s| p.width(s, 12.0, Weight::Semibold) + 32.0);
+    let sidebar_w = if cfg.sidebar.is_empty() { 0.0 } else { BUTTON + GAP };
+    let n = if has(&cfg.panel, "status") { m.tray.len() } else { 0 };
+    let tray_w = if n == 0 { 0.0 } else { GAP + n as f64 * CHIP };
+    let need = batt_w + state.len() as f64 * BUTTON + tray_w;
+    let dropped = shed(end - limit, need, &[level_w, sidebar_w]);
+    let level = level.filter(|_| dropped < 1);
+    if sidebar_w > 0.0 && dropped < 2 && end - BUTTON > limit {
         end -= BUTTON;
         Button::new("dock_to_right", m.sidebar_open, Action::Sidebar).draw(p, end, (bar - BUTTON) / 2.0);
         end -= GAP;
     }
-    if let Some(b) = m.battery.as_ref().filter(|_| has(&cfg.pill, "battery") && end - 64.0 > limit) {
-        let pct = format!("{:.0}%", b.pct);
+    if let (Some(b), Some(pct)) = (m.battery.as_ref(), pct.filter(|_| end - batt_w > limit)) {
         let w = p.width(&pct, 12.0, Weight::Semibold);
         end -= w + 22.0;
         let tone = if b.pct <= 15.0 && !b.plugged { pal.error } else { pal.fg };
@@ -363,10 +415,10 @@ pub fn glass(p: &mut Pen, c: &Ctx, width: f64) {
         p.text(&pct, 12.0, Weight::Semibold, tone, end + 19.0, cy, -1.0);
         end -= 10.0;
     }
-    for (i, b) in state(c).iter().enumerate().rev() {
+    for (i, b) in state.iter().enumerate().rev() {
         // Volume comes first, and says how much.
-        let level = m.audio.as_ref().filter(|_| i == 0 && has(&cfg.panel, "audio")).map(|a| format!("{}%", a.volume));
-        let w = level.as_ref().map_or(0.0, |s| p.width(s, 12.0, Weight::Semibold) + 4.0);
+        let level = level.as_ref().filter(|_| i == 0);
+        let w = if level.is_some() { level_w } else { 0.0 };
         if end - BUTTON - w < limit {
             break;
         }
@@ -374,21 +426,47 @@ pub fn glass(p: &mut Pen, c: &Ctx, width: f64) {
         b.draw(p, end, (bar - BUTTON) / 2.0);
         if let (Some(level), Some(r)) = (level, p.regions.last_mut()) {
             r.rect.2 += w;
-            p.text(&level, 12.0, Weight::Semibold, pal.fg, end + BUTTON, cy, -1.0);
+            p.text(level, 12.0, Weight::Semibold, pal.fg, end + BUTTON, cy, -1.0);
         }
     }
-    let count = m.tray.len().min(TRAY).min(((end - limit - 12.0) / BUTTON).max(0.0) as usize);
-    if count > 0 && has(&cfg.panel, "status") {
-        end -= GAP + count as f64 * BUTTON;
-        p.well((end, top, count as f64 * BUTTON, CHIP), CHIP / 2.0);
+    let (count, over) = tray_fit(n, ((end - limit - GAP) / CHIP).max(0.0) as usize);
+    let shown = count + usize::from(over);
+    if shown > 0 {
+        end -= GAP + shown as f64 * CHIP;
+        p.well((end, top, shown as f64 * CHIP, CHIP), CHIP / 2.0);
+        // The way to the rest leads, as on the bar.
+        if over {
+            more(p, n - count, end, top, CHIP);
+        }
+        let first = end + usize::from(over) as f64 * CHIP;
         for i in 0..count {
-            tray(p, c, i, end + i as f64 * BUTTON, (bar - BUTTON) / 2.0);
+            tray(p, c, i, first + i as f64 * CHIP, top, CHIP);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::{shed, tray_fit};
+
+    #[test]
+    fn a_tray_that_fits_shows_whole_and_one_that_doesnt_ends_in_a_way_to_the_rest() {
+        assert_eq!(tray_fit(3, 8), (3, false));
+        assert_eq!(tray_fit(3, 3), (3, false));
+        assert_eq!(tray_fit(5, 3), (2, true), "two icons and the slot that opens the other three");
+        assert_eq!(tray_fit(2, 1), (0, true));
+        assert_eq!(tray_fit(2, 0), (0, false));
+        assert_eq!(tray_fit(0, 0), (0, false));
+    }
+
+    #[test]
+    fn extras_give_way_in_order_until_the_tray_fits() {
+        assert_eq!(shed(300.0, 200.0, &[30.0, 34.0]), 0, "room for everything");
+        assert_eq!(shed(240.0, 200.0, &[30.0, 34.0]), 1, "the level goes first");
+        assert_eq!(shed(210.0, 200.0, &[30.0, 34.0]), 2);
+        assert_eq!(shed(100.0, 200.0, &[30.0, 34.0]), 2, "never more than there are");
+    }
+
     #[test]
     fn app_ids_read_as_names() {
         assert_eq!(super::app_name("org.gnome.Nautilus"), "Nautilus");

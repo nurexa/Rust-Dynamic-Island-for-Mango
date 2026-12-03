@@ -44,6 +44,8 @@ pub enum Action {
     TrayClick(usize),
     TrayRight(usize),
     TrayMiddle(usize),
+    /// The tray icons a bar had no room for: opens the panel, where they all are.
+    TrayMore,
     MenuClick(i32),
     MenuSub(i32),
     MenuBack,

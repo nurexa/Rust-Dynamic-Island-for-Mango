@@ -203,7 +203,10 @@ impl Edges {
                 let scale = s.canvas.scale();
                 s.content = match self.style {
                     Style::Frame => modules::rail(m, icons, cfg, &self.name, (w, h), scale),
-                    _ => modules::bar(m, icons, cfg, &self.name, (w, insets.top), scale),
+                    _ => {
+                        let (at, wide) = crate::island::middle(self.out, self.style, scale);
+                        modules::bar(m, icons, cfg, &self.name, (w, insets.top), (at - x, at - x + wide), scale)
+                    }
                 };
             }
             let Some(frame) = s.canvas.begin((0.0, 0.0, w, h)) else { continue };

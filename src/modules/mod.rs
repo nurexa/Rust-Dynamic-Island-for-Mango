@@ -357,19 +357,20 @@ pub fn sidebar(m: &Model, icons: &mut Icons, cfg: &Config, mon: &str, (w, room):
     Some((Content { surf, w, h, regions, split: None, live: p.live }, total))
 }
 
-/// The bar's two ends.
-pub fn bar(m: &Model, icons: &mut Icons, cfg: &Config, mon: &str, (w, h): (f64, f64), scale: crate::scale::Scale) -> Option<Content> {
+/// The bar's ends, `w` wide, leaving `keep` (the island's stretch, in the strip's own
+/// coordinates) clear.
+pub fn bar(m: &Model, icons: &mut Icons, cfg: &Config, mon: &str, (w, h): (f64, f64), keep: (f64, f64), scale: crate::scale::Scale) -> Option<Content> {
     let (surf, mut p) = Pen::new(w, h, cfg, &m.pal, scale, icons)?;
     let c = Ctx { m, cfg, mon, pinned: false, tucked: false };
     if m.style == Style::Glass {
         let top = crate::style::FLOAT;
         p.cr.translate(0.0, top);
-        rail::glass(&mut p, &c, w);
+        rail::glass(&mut p, &c, w, keep);
         for r in &mut p.regions {
             r.rect.1 += top;
         }
     } else {
-        rail::bar(&mut p, &c, w);
+        rail::bar(&mut p, &c, w, keep);
     }
     let regions = std::mem::take(&mut p.regions);
     Some(Content { surf, w, h, regions, split: None, live: Vec::new() })

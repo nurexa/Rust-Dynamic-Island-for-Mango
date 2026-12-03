@@ -104,6 +104,23 @@ ok "power: lock uses the configured command" "$(logged 'islandtest lock')" 1
 $BIN open wifi; sleep 1; $V type cafe; sleep .3; $V key Return; sleep .4; $V type secret1; sleep .3; grim $H/run/t2.png; $V key Return; sleep .9
 ok "wifi: the password goes in on stdin" "$(cat $R/wifi.password 2>/dev/null)" secret1
 ok "wifi: and never into argv" "$(logged secret1)" 0
+# Enterprise (802.1X): a method, a username, then a password that reaches nmcli only in
+# a file of its own, gone once nmcli is done.
+$BIN open wifi; sleep 1; $V type edu; sleep .3; $V key Return; sleep .4; $V key Return; sleep .4
+$V type alice; sleep .3; $V key Return; sleep .4; $V type s3cret; sleep .3; $V key Return; sleep .9
+ok "wifi: enterprise makes a PEAP profile for the username" "$(logged 'wifi-sec.key-mgmt wpa-eap 802-1x.eap peap 802-1x.phase2-auth mschapv2 802-1x.identity alice 802-1x.password-flags 0')" 1
+ok "wifi: and brings it up with the password from a private file" "$(cat $R/wifi.secret 2>/dev/null) $(cat $R/wifi.mode 2>/dev/null)" "802-1x.password:s3cret 600"
+ok "wifi: which is gone after, and the password never in argv" "$(ls $R/island-wifi-* 2>/dev/null | wc -l) $(logged s3cret)" "0 0"
+$BIN open wifi; sleep 1; $V type hidden; sleep .3; $V key Return; sleep .4; $V type lab; sleep .3; $V key Return; sleep .4
+$V key Return; sleep .4; $V type pw9; sleep .3; $V key Return; sleep .9
+ok "wifi: a hidden network asks its name, then how it's secured" "$(logged 'con-name lab ssid lab 802-11-wireless.hidden yes wifi-sec.key-mgmt wpa-psk')" 1
+ok "wifi: and its password goes the same private way" "$(cat $R/wifi.secret 2>/dev/null)" "802-11-wireless-security.psk:pw9"
+$BIN open wifi; sleep 1; $V key Return; sleep .4; $V key Return; sleep .9
+ok "wifi: Enter on the network you're on offers to disconnect" "$(logged 'connection down uuid 11111111-1111-1111-1111-111111111111')" 1
+$BIN open wifi; sleep 1; $V type saved; sleep .3; $V key Return; sleep .4; $V type old; sleep .3; $V key Return; sleep .4
+ok "wifi: forgetting a saved network asks first" "$(logged 'connection delete uuid 2222')" 0
+$V key Return; sleep .9
+ok "wifi: and the second Enter forgets it" "$(logged 'connection delete uuid 22222222-2222-2222-2222-222222222222')" 1
 
 # Wallpaper: filename with a quote in it
 $BIN open wallpaper; sleep .9; $V type red; sleep .3; grim $H/run/t3.png; $V key Return; sleep .8

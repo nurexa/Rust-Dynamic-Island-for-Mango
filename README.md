@@ -298,6 +298,7 @@ Panel controls:
 | Bluetooth switch | Turn the adapter on or off | | | |
 | Wallpaper button | Open the picker | Run `wallpaper_next` | Run `wallpaper_toggle` | |
 | Tray icon | Activate | App's menu | Secondary activate | |
+| Tray arrow (a bar short of room) | Open the panel, whose status row has every icon | | | |
 | Album art on the pill | Play or pause | Next | Previous | |
 
 ## Wallpapers
@@ -434,6 +435,9 @@ Never start a test Mango with `DBUS_SESSION_BUS_ADDRESS` set: on exit it stops
 - The calendar doesn't do hourly recurrences, `RDATE` or `BYWEEKNO`, and reads Windows
   time zone names as local time.
 - Long tray menus are cut off at the panel's maximum height. They don't scroll.
+- Wi-Fi Enterprise (802.1X) is PEAP or TTLS with MSCHAPv2 inside, with no CA certificate
+  checked and no anonymous identity. Anything else (certificates, TLS) needs
+  `nm-connection-editor`.
 - Bluetooth pairing has no agent, so a device that asks for a PIN or a passkey confirmation
   won't pair from the island; pair it once with `bluetoothctl`, then connect from here.
 

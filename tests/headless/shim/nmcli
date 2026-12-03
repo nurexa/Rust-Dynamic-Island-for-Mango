@@ -1,11 +1,18 @@
 #!/bin/bash
 # A pretend network list, and a log of what was asked for. Passwords read from stdin
-# are recorded separately, so a test can prove they never reached argv.
+# are recorded separately, so a test can prove they never reached argv; so is a
+# passwd-file's content and mode, since the island deletes it as soon as nmcli is done.
 H=$(dirname "$(readlink -f "$0")")/..
 echo "nmcli $*" >> $H/run/shim.log
 case "$*" in
  "-g WIFI radio") echo enabled;;
- "-t -f NAME connection show") echo Home;;
- *"device wifi list"*) printf '*:90:WPA2:Home\n :60:WPA2:Cafe\n :40:--:Open Net\n';;
+ "-t -f NAME,UUID,TYPE,ACTIVE connection show")
+   printf 'Home:11111111-1111-1111-1111-111111111111:802-11-wireless:yes\n'
+   printf 'Wired connection 1:33333333-3333-3333-3333-333333333333:802-3-ethernet:yes\n'
+   printf 'Old Office:22222222-2222-2222-2222-222222222222:802-11-wireless:no\n';;
+ *"device wifi list"*) printf '*:90:WPA2:Home\n :60:WPA2:Cafe\n :50:WPA2 802.1X:eduroam\n :40:--:Open Net\n';;
  "--ask device wifi connect"*) read -r p; echo "$p" > $H/run/wifi.password;;
+ "connection add "*) echo "Connection 'x' (44444444-4444-4444-4444-444444444444) successfully added.";;
+ "connection up uuid "*" passwd-file "*)
+   f=${@: -1}; stat -c %a "$f" > $H/run/wifi.mode; cat "$f" > $H/run/wifi.secret;;
 esac

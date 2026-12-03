@@ -1101,6 +1101,11 @@ impl App {
                     b.activate(&item, "Activate");
                 }
             }
+            Action::TrayMore => {
+                if let Some(f) = from {
+                    self.islands[f].open_briefly();
+                }
+            }
             Action::TrayMiddle(i) => {
                 if let (Some(item), Some(b)) = (tray(&self.model, i), &self.bus) {
                     b.activate(&item, "SecondaryActivate");

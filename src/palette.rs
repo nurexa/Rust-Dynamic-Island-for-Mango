@@ -271,9 +271,12 @@ impl Palette {
     /// Enter, or a click on a row.
     pub fn choose(&mut self) -> Outcome {
         if let Some(ask) = self.ask.take() {
-            return match ask.then {
-                Some(then) => Outcome::Answer(then, std::mem::take(&mut self.query)),
-                None => self.reply(self.query.clone()),
+            let Some(then) = ask.then else { return self.reply(self.query.clone()) };
+            let text = std::mem::take(&mut self.query);
+            // A field partway through (a username before its password) leads on, in place.
+            return match then.next(&text) {
+                Some(next) => self.follow(next, ask.label),
+                None => Outcome::Answer(then, text),
             };
         }
         let Some(&index) = self.shown.get(self.selected) else {
@@ -296,20 +299,31 @@ impl Palette {
                     Outcome::Redraw
                 }
             }
-            Act::Ask { label, password, then } => {
-                self.query.clear();
-                self.ask = Some(Ask { label, password, then: Some(then) });
-                Outcome::Redraw
-            }
             Act::Type { label, value, field } => {
                 self.typing_over = Some((std::mem::replace(&mut self.query, value), self.selected, self.top));
                 self.ask = Some(Ask { label, password: false, then: Some(Then::Setting(field)) });
                 self.notice = None;
                 Outcome::Redraw
             }
+            act => {
+                let title = self.items[index].title.clone();
+                self.follow(act, title)
+            }
+        }
+    }
+
+    /// Carry out a chosen row's action, or a text field's next step. `title` names
+    /// the way back for a list it opens.
+    fn follow(&mut self, act: Act, title: String) -> Outcome {
+        match act {
+            Act::Ask { label, password, then } => {
+                self.query.clear();
+                self.ask = Some(Ask { label, password, then: Some(then) });
+                Outcome::Redraw
+            }
             Act::Reply(text) => self.reply(text),
             Act::Open(items) => {
-                self.trail.push((self.items[index].title.clone(), self.selected, self.top));
+                self.trail.push((title, self.selected, self.top));
                 self.notice = None;
                 self.back.push(std::mem::replace(&mut self.items, items));
                 self.query.clear();
@@ -318,7 +332,7 @@ impl Palette {
             }
             Act::Back => self.pop(),
             Act::Load(list) => {
-                self.trail.push((self.items[index].title.clone(), self.selected, self.top));
+                self.trail.push((title, self.selected, self.top));
                 self.back.push(std::mem::take(&mut self.items));
                 self.query.clear();
                 self.refilter();
@@ -334,6 +348,7 @@ impl Palette {
     fn pop(&mut self) -> Outcome {
         let Some(items) = self.back.pop() else { return Outcome::Nothing };
         self.items = items;
+        self.ask = None;
         // A list still loading must not land on the one we went back to.
         self.generation += 1;
         self.loading = false;
@@ -398,6 +413,13 @@ impl Palette {
         };
         match keys.action(sym, mods.ctrl, mods.alt, mods.shift) {
             Some(KeyAct::Close) if self.typing_over.is_some() && self.ask.is_some() => return self.stop_typing(),
+            // A field asked for from inside a list goes back to that list.
+            Some(KeyAct::Close) if self.ask.is_some() && !self.back.is_empty() => {
+                self.ask = None;
+                self.query.clear();
+                self.refilter();
+                return Outcome::Redraw;
+            }
             Some(KeyAct::Close) if !self.back.is_empty() => return self.pop(),
             Some(KeyAct::Close) => return Outcome::Close,
             Some(KeyAct::Accept) => return self.choose(),
@@ -575,6 +597,28 @@ mod tests {
         p.choose();
         p.selected = 0;
         assert!(matches!(p.choose(), Outcome::Redraw) && p.items[0].title == "Settings");
+    }
+
+    #[test]
+    #[cfg(feature = "wifi")]
+    fn a_field_can_lead_to_another_and_escape_steps_back_out() {
+        use crate::tools::wifi::{Network, Security, Step};
+        let mut p = palette(&[]);
+        p.items = vec![Item::new("Hidden network", Icon::None, Act::Ask { label: "Name".into(), password: false, then: Then::Wifi(Step::Name) })];
+        p.refilter();
+        p.choose();
+        p.query = "Lab".into();
+        assert!(matches!(p.choose(), Outcome::Redraw) && p.ask.is_none(), "the name leads to a list, not an answer");
+        assert_eq!(p.items[0].title, "Password");
+        assert!(matches!(p.choose(), Outcome::Redraw) && p.ask.as_ref().is_some_and(|a| a.password));
+        assert!(matches!(p.key(Keysym::Escape, None, Modifiers::default(), &Keys::default()), Outcome::Redraw));
+        assert!(p.ask.is_none() && p.items[0].title == "Password", "Escape leaves the field for the list it came from");
+        p.choose();
+        p.query = "hunter2".into();
+        let Outcome::Answer(Then::Wifi(Step::Secret(Network { ssid, hidden: true, security: Security::Password, .. })), text) = p.choose() else {
+            panic!("the password is the last field")
+        };
+        assert_eq!((ssid.as_str(), text.as_str()), ("Lab", "hunter2"));
     }
 
     #[test]
