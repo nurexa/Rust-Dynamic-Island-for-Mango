@@ -19,7 +19,7 @@ $H/fresh.sh 1 >/dev/null; $H/modules.sh; $H/grid.sh; $H/bare.sh
 $H/fresh.sh 1 >/dev/null; $H/wallpaper.sh
 $H/fresh.sh 1 >/dev/null; $H/glass.sh
 $H/fresh.sh 1 >/dev/null; $H/full.sh; $H/bluetooth.sh
-$H/fresh.sh 1 >/dev/null; $H/full.sh; $H/styles.sh
+$H/fresh.sh 1 >/dev/null; $H/full.sh; $H/styles.sh; $H/seams.sh
 $H/fresh.sh 1 >/dev/null; $H/full.sh; $H/tray.sh
 $H/fresh.sh 1 >/dev/null; $H/full.sh; $H/sidebar.sh
 $H/fresh.sh 1 >/dev/null; $H/full.sh; $H/isl stop; $H/cutover.sh

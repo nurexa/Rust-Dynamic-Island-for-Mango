@@ -213,11 +213,17 @@ impl Edges {
             let cr = &frame.cr;
             let _ = cr.save();
             cr.translate(-x, -y);
+            // Straight edges on whole device pixels, where the island's own fill meets them.
+            let px = s.canvas.scale().px();
+            let on = |v: f64| (v * px).round() / px;
             if self.style == Style::Glass {
                 let (bx, by, bw, bh) = self.style.band(self.out.0);
-                crate::pen::rounded_rect(cr, bx, by, bw, bh, style::GLASS_R);
+                let (bx, by) = (on(bx), on(by));
+                crate::pen::rounded_rect(cr, bx, by, on(bx + bw) - bx, on(by + bh) - by, style::GLASS_R);
             } else {
-                style::frame(cr, self.out, insets, style::FRAME_R);
+                let (w, h) = self.out;
+                let i = Insets { left: on(insets.left), top: on(insets.top), right: w - on(w - insets.right), bottom: h - on(h - insets.bottom) };
+                style::frame(cr, self.out, i, style::FRAME_R);
             }
             let (r, g, b) = m.pal.bg;
             cr.set_source_rgba(r, g, b, look.1);

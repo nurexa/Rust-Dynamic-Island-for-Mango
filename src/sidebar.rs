@@ -218,7 +218,13 @@ impl Sidebar {
     fn shape(&self) -> (f64, f64, f64) {
         let t = self.t.x.max(0.0);
         let h = self.h.x * lerp(0.7, 1.0, t.min(1.0));
-        ((W * t).min(self.size.0 - self.band), self.middle - h / 2.0, h)
+        let (edge, y) = (self.size.0 - self.band, self.middle - h / 2.0);
+        // Its straight sides on whole device pixels while it moves, as the island's are:
+        // one between two pixels is a half-covered line that blur behind it frosts.
+        let s = self.scale.px();
+        let on = |v: f64| (v * s).round() / s;
+        let (x0, y0, y1) = (on(edge - (W * t).min(edge)), on(y), on(y + h));
+        (edge - x0, y0, y1 - y0)
     }
 
     /// The content's top left where it's drawn, which while it moves isn't where it's headed.

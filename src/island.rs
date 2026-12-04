@@ -25,6 +25,8 @@ use std::time::{Duration, Instant};
 
 /// A view switch's crossfade, seconds.
 const SWAP: f64 = 0.16;
+/// The smallest the panel's content is shown at while the shape grows round it.
+const GROW_FROM: f64 = 0.6;
 const SHADOW: f64 = 26.0;
 /// Opening runs a little past the panel's height; that needs somewhere to go.
 const SLACK: f64 = 24.0;
@@ -519,9 +521,27 @@ impl Island {
         let down = self.opens_down();
         let h = h.min(if down { self.size.1 - top } else { py + PILL_H }).max(0.0);
         let y = if down { top } else { py + PILL_H - h };
+        // Straight edges land on whole device pixels, moving or not: a side that sits
+        // between two pixels is a column of half-covered ones, which blur behind it
+        // frosts into a hairline. Only the curves are left to antialias.
+        let on = |v: f64| self.on_px(v);
+        let (x0, x1, y0, y1) = (on(cx - w / 2.0), on(cx + w / 2.0), on(y), on(y + h));
+        let (w, h) = (x1 - x0, y1 - y0);
         let r = lerp(PILL_H / 2.0, PANEL_R, t.clamp(0.0, 1.0));
         let r = if attached { r } else { r.min(h / 2.0) };
-        Shape { x: cx - w / 2.0, y, w, h, r, cx }
+        Shape { x: x0, y: y0, w, h, r, cx: (x0 + x1) / 2.0 }
+    }
+
+    /// The surface's size in units, as it is on screen: whole Wayland pixels.
+    fn extent(&self) -> (f64, f64) {
+        let (w, h) = self.surface_size();
+        (f64::from(w) / self.scale.ui, f64::from(h) / self.scale.ui)
+    }
+
+    /// The nearest whole device pixel, in units.
+    fn on_px(&self, v: f64) -> f64 {
+        let s = self.scale.px();
+        (v * s).round() / s
     }
 
     /// Where the input region should sit at rest for the current target.
@@ -778,13 +798,14 @@ impl Island {
             (None, None) => self.paint_chrome(cr, sh, pal),
         }
 
-        let a_compact = if self.flipped { 0.0 } else { (1.0 - smooth(t / 0.45)) * (1.0 - k) };
-        // Content waits for the shape to have mostly grown, so nothing shows sliced by
-        // its edges, then settles in from the edge it grows out of.
-        let a_panel = smooth((t - 0.5) / 0.5);
-        let morphing = animating && (t > 0.0 && t < 1.0 || k > 0.0 && k < 1.0);
+        let a_compact = if self.flipped { 0.0 } else { (1.0 - smooth(t / 0.5)) * (1.0 - k) };
+        // The panel's content comes in as the pill's goes, and no sooner than the shape is
+        // wide enough to hold it (see GROW_FROM), so nothing shows sliced by its edges.
+        let a_panel = smooth((t - 0.35) / 0.5);
+        // Anything moving, not just the open/close: a panel changing height, or the
+        // spring settling past 1, would otherwise show content past the shape's edge.
         // What scrolls runs under the rounded corners.
-        let clipped = morphing || (a_panel > 0.003 && self.overflows());
+        let clipped = animating || (a_panel > 0.003 && self.overflows());
         if clipped {
             let _ = cr.save();
             self.outline(cr, sh, t);
@@ -797,13 +818,13 @@ impl Island {
                 (Some(at), Some((main_w, bubble))) => {
                     blit(cr, c, sh.x, y, main_w.min(at - style::SPLIT_GAP), PILL_H, a_compact);
                     for l in &c.live {
-                        let x = if l.rect.0 < at { sh.x } else { sh.x + sh.w - c.w };
+                        let x = if l.rect.0 < at { sh.x } else { self.on_px(sh.x + sh.w - c.w) };
                         viz::paint(cr, l, (x, y), levels, pal.accent, a_compact * smooth(self.bud.x));
                     }
                     let _ = cr.save();
                     cr.rectangle(bubble, y, sh.x + sh.w - bubble, PILL_H);
                     cr.clip();
-                    blit(cr, c, sh.x + sh.w - c.w, y, c.w, PILL_H, a_compact * smooth(self.bud.x));
+                    blit(cr, c, self.on_px(sh.x + sh.w - c.w), y, c.w, PILL_H, a_compact * smooth(self.bud.x));
                     let _ = cr.restore();
                 }
                 _ => {
@@ -818,21 +839,24 @@ impl Island {
                 }
             }
         }
+        // Never wider than the shape it's in: it grows with it, out of the edge it opens from.
+        let fit = self.panel.as_ref().map_or(1.0, |c| (sh.w / c.w).min(1.0));
+        let grow = fit.max(GROW_FROM);
+        let a_panel = a_panel * smooth((fit - GROW_FROM) / (0.9 - GROW_FROM));
         if let (true, Some(c)) = (a_panel > 0.003, &self.panel) {
             let (x, y) = self.panel_at(sh, c);
+            // A view switch: one fades out as the other fades in, adding up to whole all
+            // the way, so the panel never shows empty in between.
+            let swap = smooth(self.swap());
+            let a_new = a_panel * swap;
             let visualize = |under: bool| {
                 for l in c.live.iter().filter(|l| l.look.under() == under) {
                     if l.rect.1 + l.rect.3 <= sh.h + 8.0 {
-                        viz::paint(cr, l, (x, y), levels, pal.accent, a_panel);
+                        viz::paint(cr, l, (x, y), levels, pal.accent, a_new);
                     }
                 }
             };
-            let swap = self.swap();
             let _ = cr.save();
-            // Never wider than the shape it's in: it grows with it, out of the edge it opens from.
-            let fit = (sh.w / c.w).min(1.0);
-            let grow = fit.max(0.86);
-            let a_panel = a_panel * smooth((fit - 0.86) / 0.14);
             if grow < 1.0 {
                 let edge = if self.opens_down() { sh.y } else { sh.y + sh.h };
                 cr.translate(sh.cx, edge);
@@ -841,11 +865,10 @@ impl Island {
             }
             if let Some((old, _)) = self.leaving.as_ref().filter(|_| swap < 1.0) {
                 let (ox, oy) = self.panel_at(sh, old);
-                // Out quicker than the new one comes in, so they barely overlap.
-                blit(cr, old, ox, oy, old.w, old.h.min(sh.h + 8.0), a_panel * (1.0 - smooth(self.swap() / 0.55)));
+                blit(cr, old, ox, oy, old.w, old.h.min(sh.h + 8.0), a_panel * (1.0 - swap));
             }
             visualize(true);
-            blit(cr, c, x, y, c.w, c.h.min(sh.h + 8.0), a_panel * smooth((self.swap() - 0.3) / 0.7));
+            blit(cr, c, x, y, c.w, c.h.min(sh.h + 8.0), a_new);
             visualize(false);
             let _ = cr.restore();
         }
@@ -869,8 +892,9 @@ impl Island {
                         } else {
                             squircle(cr, ox + x, oy + y, w, h, reg.radius, 0.0);
                         }
+                        // As faint as what it lights, so it never shows ahead of it.
                         let (fr, fg, fb) = pal.fg;
-                        cr.set_source_rgba(fr, fg, fb, 0.1);
+                        cr.set_source_rgba(fr, fg, fb, 0.1 * if self.t.target > 0.5 { a_panel } else { a_compact });
                         let _ = cr.fill();
                         let _ = cr.restore();
                     }
@@ -913,16 +937,17 @@ impl Island {
         if !self.style.attached() {
             return squircle(cr, sh.x, sh.y, sh.w, sh.h, sh.r, t);
         }
+        let full_h = self.extent().1;
         let (band, end) = if self.flipped {
-            (style::BORDER, self.size.1 - sh.y)
+            (self.on_px(style::BORDER), full_h - sh.y)
         } else {
-            (self.style.insets().top, sh.y + sh.h)
+            (self.on_px(self.style.insets().top), sh.y + sh.h)
         };
         // Glass floats, so its band starts below the screen's edge.
-        let top = if self.style == Style::Glass { style::FLOAT } else { 0.0 };
+        let top = if self.style == Style::Glass { self.on_px(style::FLOAT) } else { 0.0 };
         let _ = cr.save();
         if self.flipped {
-            cr.translate(0.0, self.size.1);
+            cr.translate(0.0, full_h);
             cr.scale(1.0, -1.0);
         }
         cr.translate(0.0, top);
@@ -948,20 +973,25 @@ impl Island {
         if self.style.attached() {
             // Flat, exactly like the band it's joined to: that's what hides the seam.
             let _ = cr.save();
-            let border = self.style.insets().top;
+            let border = self.on_px(self.style.insets().top);
+            let (full_w, full_h) = self.extent();
             if self.alpha < 1.0 && self.style == Style::Frame {
                 // Two see-through layers would show the border it grows out of as a darker band.
-                let (y, h) = if self.flipped { (0.0, self.size.1 - border) } else { (border, self.size.1 - border) };
-                cr.rectangle(0.0, y, self.size.0, h);
+                // They meet on a pixel boundary, as the strip draws it: an antialiased row
+                // on both would be two half-covered layers, a lighter line between them.
+                let (y, h) = if self.flipped { (0.0, full_h - border) } else { (border, full_h - border) };
+                cr.rectangle(0.0, y, full_w, h);
                 cr.clip();
             }
             self.outline(cr, sh, t);
             if self.style.bar_like() {
-                // The strip leaves this stretch of the band to the island: one fill, one layer.
+                // The strip leaves this stretch of the band to the island: one fill, one layer,
+                // out to the surface's last whole pixel, which is where the strip's gap ends.
                 let sx = self.surface_pos().0;
                 let (x, y, w, h) = self.style.band(self.out.0);
-                let (x0, x1) = ((x - sx).max(0.0), (x + w - sx).min(self.size.0));
-                cr.rectangle(x0, y, x1 - x0, h);
+                let (x0, x1) = ((x - sx).max(0.0), (x + w - sx).min(full_w));
+                let (y0, y1) = (self.on_px(y), self.on_px(y + h));
+                cr.rectangle(x0, y0, x1 - x0, y1 - y0);
             }
             cr.set_source_rgba(r, g, b, self.alpha);
             let _ = cr.fill();
@@ -1031,11 +1061,14 @@ impl Island {
                 let _ = cr.fill();
             }
         }
-        if shown > 0.01 {
+        // The rim is the pill's: on a panel it reads as a hairline border round the menu,
+        // so it's gone by the time the shape is half open.
+        let lit = shown * (1.0 - smooth(t / 0.5));
+        if lit > 0.01 {
             let (er, eg, eb) = pal.edge;
             let rim = cairo::LinearGradient::new(0.0, sh.y, 0.0, sh.y + sh.h);
-            rim.add_color_stop_rgba(0.0, er, eg, eb, 0.5 * shown);
-            rim.add_color_stop_rgba(1.0, er, eg, eb, 0.12 * shown);
+            rim.add_color_stop_rgba(0.0, er, eg, eb, 0.5 * lit);
+            rim.add_color_stop_rgba(1.0, er, eg, eb, 0.12 * lit);
             // Not while the drop between two bodies is there to cut across.
             let joined = parted.is_some_and(|(main, bubble)| bubble - (sh.x + main) < style::SPLIT_GAP * 0.85);
             if !joined && cr.set_source(&rim).is_ok() {
@@ -1121,8 +1154,11 @@ impl Island {
         }
     }
 
+    /// Content lands on whole device pixels too: it moves with the shape a pixel at a
+    /// time, sharp, and is copied rather than resampled.
     fn panel_at(&self, sh: Shape, c: &Content) -> (f64, f64) {
-        (sh.cx - c.w / 2.0, if self.opens_down() { sh.y } else { sh.y + sh.h - c.h })
+        let y = if self.opens_down() { sh.y } else { sh.y + sh.h - c.h };
+        (self.on_px(sh.cx - c.w / 2.0), self.on_px(y))
     }
 
     fn compact_at(&self, sh: Shape, c: &Content) -> (f64, f64) {
@@ -1133,7 +1169,7 @@ impl Island {
             _ if self.opens_down() => sh.y,
             _ => sh.y + sh.h - PILL_H,
         };
-        (x, y)
+        (self.on_px(x), self.on_px(y))
     }
 
     fn hit(&self, (x, y): (f64, f64)) -> Option<usize> {
@@ -1378,6 +1414,9 @@ pub(crate) fn blit(cr: &Context, c: &Content, x: f64, y: f64, w: f64, h: f64, a:
     cr.rectangle(x, y, w, h);
     cr.clip();
     if cr.set_source_surface(&c.surf, x, y).is_ok() {
+        // What GOOD is at 1:1 and down to 3/4 anyway; below that, while a panel grows,
+        // it would switch to a box filter several times the cost for a frame or two.
+        cr.source().set_filter(cairo::Filter::Bilinear);
         let _ = cr.paint_with_alpha(a);
     }
     let _ = cr.restore();
