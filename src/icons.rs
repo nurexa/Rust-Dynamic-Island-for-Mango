@@ -45,10 +45,13 @@ fn entry(name: &str) -> Option<&'static (&'static str, &'static str, &'static st
 /// Phosphor's sidebar docks left; this one docks right.
 const MIRRORED: &[&str] = &["dock_to_right"];
 
-/// Solid is Phosphor's Fill; otherwise its Duotone, the line with its 20% tint behind it.
+/// Solid is the table's solid form (Fill, or Bold where Fill is a box or a wedge); otherwise its
+/// Duotone, the line with its 20% tint behind it. A solid form that is markup already has layers.
 fn builtin_svg(name: &str, fill: bool) -> Option<String> {
     let (_, solid, line, tint) = *entry(name)?;
-    let body = if fill {
+    let body = if fill && solid.starts_with('<') {
+        solid.to_owned()
+    } else if fill {
         format!(r#"<path d="{solid}"/>"#)
     } else if tint.is_empty() {
         format!(r#"<path d="{line}"/>"#)
@@ -363,13 +366,17 @@ mod tests {
         assert_eq!(builtin("\u{f0349}"), None, "a font glyph stays a glyph");
     }
 
-    /// Solid must be a drawing of its own, not the outline again.
+    /// Solid must be a drawing of its own, not the outline again, but for chrome: close, carets,
+    /// arrows and checks are one Bold line either way, with no tint.
     #[test]
     fn solid_is_not_the_outline() {
-        for (name, solid, line, _) in SYMBOLS {
+        for (name, solid, line, tint) in SYMBOLS {
             assert!(!solid.is_empty() && !line.is_empty(), "{name} lacks a weight");
-            // A lone dot has no hollow to fill.
-            assert!(solid != line || *name == "signal_wifi_0_bar", "{name} is hollow when solid");
+            assert!(solid != line || tint.is_empty(), "{name} is hollow when solid");
+        }
+        for chrome in ["close", "check", "add", "chevron_left", "chevron_right", "keyboard_arrow_down", "arrow_back"] {
+            let (_, solid, line, tint) = entry(chrome).unwrap();
+            assert!(solid == line && tint.is_empty(), "{chrome} is chrome: one weight");
         }
     }
 
@@ -408,15 +415,17 @@ mod tests {
     /// A name that isn't in the table draws nothing, silently: catch typos.
     #[test]
     fn icon_names_in_the_source_exist() {
-        let modules = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/modules");
-        for file in fs::read_dir(modules).unwrap().flatten() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        for file in ["modules", "tools"].iter().flat_map(|d| fs::read_dir(root.join(d)).unwrap().flatten()) {
             let src = fs::read_to_string(file.path()).unwrap();
-            for call in ["symbol(\"", "button(\"", "icon(\""] {
+            for call in ["symbol(\"", "button(\"", "icon(\"", "Mark(\"", "Glyph(\"", "glyph(\""] {
                 for rest in src.split(call).skip(1) {
                     let name = rest.split('"').next().unwrap();
                     assert!(builtin(name).is_some(), "{:?}: no icon called {name}", file.path());
                 }
             }
         }
+        // Picked by an `if`, out of the split's reach: the palette's notice.
+        assert!(builtin("check_circle").is_some() && builtin("cancel").is_some());
     }
 }

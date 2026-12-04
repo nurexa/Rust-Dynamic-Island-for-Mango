@@ -494,5 +494,5 @@ Never start a test Mango with `DBUS_SESSION_BUS_ADDRESS` set: on exit it stops
 ## License
 
 GPL-3.0. See [LICENSE](LICENSE). The built-in icons are
-[Phosphor Icons](https://github.com/phosphor-icons/core) (Fill and Duotone),
+[Phosphor Icons](https://github.com/phosphor-icons/core) (Fill, Bold and Duotone),
 under [MIT](LICENSES/MIT-Phosphor.txt).

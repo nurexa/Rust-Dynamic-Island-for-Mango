@@ -158,6 +158,16 @@ fn tail(p: &mut Pen, tail: &Tail, end: f64, cy: f64, tone: Rgb, selected: bool) 
             p.text(value, 12.0, Weight::Semibold, tone, chip.0 + 11.0, cy, w - 20.0);
             w + 12.0
         }
+        Tail::Mark(name) => {
+            let chip = (end - 28.0, cy - 12.0, 28.0, 24.0);
+            if selected {
+                p.fill(chip, 12.0, pal.on_accent, 0.16);
+            } else {
+                p.raised(chip, 12.0);
+            }
+            p.icon(name, false, 14.0, chip.0 + 7.0, cy - 7.0, tone, 1.0);
+            40.0
+        }
         Tail::More => {
             p.icon("chevron_right", false, 16.0, end - 16.0, cy - 8.0, tone, 1.0);
             28.0
@@ -169,7 +179,7 @@ fn tail(p: &mut Pen, tail: &Tail, end: f64, cy: f64, tone: Rgb, selected: bool) 
 fn notice(p: &mut Pen, c: &Ctx, y: f64) -> f64 {
     let Some((text, ok)) = c.m.palette.as_ref().and_then(|v| v.notice.as_ref()) else { return 0.0 };
     let tone = if *ok { p.pal.accent } else { p.pal.error };
-    p.icon(if *ok { "check" } else { "close" }, true, 13.0, PAD + 4.0, y + 8.0, tone, 1.0);
+    p.icon(if *ok { "check_circle" } else { "cancel" }, true, 13.0, PAD + 4.0, y + 8.0, tone, 1.0);
     p.text(text, 11.5, Weight::Medium, tone, PAD + 24.0, y + 14.5, p.w - 2.0 * PAD - 24.0);
     24.0
 }
