@@ -170,7 +170,7 @@ seed = "bar"                  # the background, "accent", or "both"
 
 [ui]
 glass = "frosted"             # clear, light, frosted or heavy, while blurred
-glass_tint = "accent"         # or neutral
+glass_tint = "accent"         # or neutral, or fill: the whole bar in the accent
 ```
 
 Your own theme script can follow the same choice: `[wallpaper] on_change` gets it as

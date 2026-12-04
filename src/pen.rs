@@ -270,6 +270,11 @@ impl<'a> Pen<'a> {
         self.live.clear();
     }
 
+    /// `v` on a whole device pixel, so an edge put there is crisp at any scale.
+    pub fn snap(&self, v: f64) -> f64 {
+        (v * self.scale).round() / self.scale
+    }
+
     pub fn set(&self, (r, g, b): Rgb, a: f64) {
         self.cr.set_source_rgba(r, g, b, a);
     }
@@ -349,7 +354,8 @@ impl<'a> Pen<'a> {
     /// into mud through glass and on saturated palettes.
     pub fn surface(&self, rect: Rect, r: f64, face: Rgb) {
         let (x, y, w, h) = rect;
-        self.fill(rect, r, face, self.solid);
+        // What's on stays solid through glass: its ink is only checked on the accent itself.
+        self.fill(rect, r, face, if face == self.pal.accent { 1.0 } else { self.solid });
         let rim = cairo::LinearGradient::new(0.0, y, 0.0, y + h.min(2.0 * r));
         let (er, eg, eb) = self.pal.edge;
         rim.add_color_stop_rgba(0.0, er, eg, eb, if self.pal.dark { 0.16 } else { 0.5 });
@@ -369,7 +375,7 @@ impl<'a> Pen<'a> {
 
     /// A step down: tracks, fields and whatever holds a set of things.
     pub fn well(&self, rect: Rect, r: f64) {
-        self.fill(rect, r, self.pal.fg, if self.pal.dark { crate::theme::VEIL.0 + 0.01 } else { crate::theme::VEIL.1 + 0.01 });
+        self.fill(rect, r, self.pal.fg, if self.pal.dark { crate::theme::WELL.0 } else { crate::theme::WELL.1 });
     }
 
     /// A surface under what's already drawn, for a card that's as tall as what's on it.

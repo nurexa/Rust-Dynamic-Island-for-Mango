@@ -67,7 +67,7 @@ impl Ctx<'_> {
 
 /// How solid the layers on the island are: through glass they still show some of it.
 fn layered(cfg: &Config, style: Style) -> f64 {
-    0.4 + 0.6 * cfg.alpha(style)
+    crate::theme::layered(cfg.alpha(style))
 }
 
 /// The column labels take beside a slider.

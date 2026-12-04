@@ -9,7 +9,7 @@ pub const LOOKS: &[(&str, &[&str])] = &[
     ("scale", &["0.75", "0.85", "1", "1.1", "1.25", "1.5", "1.75", "2"]),
     ("blur", &["auto", "on", "off"]),
     ("glass", &["clear", "light", "frosted", "heavy"]),
-    ("tint", &["neutral", "accent"]),
+    ("tint", &["neutral", "accent", "fill"]),
     ("colors", &["palette", "dominant", "vibrant", "brightest", "muted"]),
     ("seed", &["bar", "accent", "both"]),
     ("opacity", &["auto", "1", "0.9", "0.8", "0.7", "0.6", "0.5"]),

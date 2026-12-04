@@ -1001,16 +1001,8 @@ impl Island {
             cr.set_source_rgba(r, g, b, self.alpha);
             let _ = cr.fill();
             let _ = cr.restore();
-            if self.style == Style::Glass {
-                // The capsule the workspaces sit in, until it opens.
-                let a = 0.08 * (1.0 - smooth(t / 0.45)) * (1.0 - k);
-                if a > 0.001 {
-                    crate::pen::rounded_rect(cr, sh.x, sh.y + 3.0, sh.w, PILL_H - 6.0, (PILL_H - 6.0) / 2.0);
-                    let (fr, fg, fb) = pal.fg;
-                    cr.set_source_rgba(fr, fg, fb, a);
-                    let _ = cr.fill();
-                }
-            }
+            // The glass style's workspaces draw their own well, with the pill's content: here
+            // it sat on the shape's unrounded edges, half a pixel and a padding off the chips in it.
             return;
         }
         let parted = self.parted(sh, t);

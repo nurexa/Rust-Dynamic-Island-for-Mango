@@ -133,7 +133,8 @@ fn tags(p: &mut Pen, c: &Ctx, top: f64, limit: f64) -> f64 {
     let Some(mon) = c.m.monitors.iter().find(|m| m.name == c.mon) else { return top };
     let pal = p.pal;
     let mut rows = Vec::new();
-    let mut y = top + 4.0;
+    // Chips 2 in from the well all round, so the well's ring is even and the ends concentric.
+    let mut y = top + 2.0;
     for tag in &mon.tags {
         let windows: Vec<&wm::Client> = wm::clients_on(&c.m.clients, &mon.name, tag.index).collect();
         if windows.is_empty() && !tag.is_active && tag.index > PERSISTENT_TAGS {
@@ -145,20 +146,20 @@ fn tags(p: &mut Pen, c: &Ctx, top: f64, limit: f64) -> f64 {
             (0, true) => BUTTON,
             (n, _) => 6.0 + n as f64 * 22.0,
         };
-        if y + h + 4.0 > limit {
+        if y + h + 2.0 > limit {
             break;
         }
         rows.push((tag, windows, y, h));
         y += h + 2.0;
     }
     let Some(last) = rows.last() else { return top };
-    let end = last.2 + last.3 + 4.0;
+    let end = last.2 + last.3 + 2.0;
     let x = (RAIL - BUTTON) / 2.0;
     p.well((x - 2.0, top, BUTTON + 4.0, end - top), (BUTTON + 4.0) / 2.0);
     for (tag, windows, y, h) in rows {
         let rect = (x, y, BUTTON, h);
         if tag.is_active {
-            p.surface(rect, BUTTON / 2.0, pal.accent);
+            p.fill(rect, BUTTON / 2.0, pal.accent, 1.0);
         }
         let tone = match () {
             _ if tag.is_urgent => pal.error,

@@ -1,11 +1,11 @@
 //! The wallpaper's colors: the swatches read from it with the pick ringed, a chip per
 //! algorithm showing what it would take, and what the pick becomes. A chip does what
-//! `island set colors …` and `island set seed …` do. Its being on the panel is what reads
+//! `island set colors …`, `island set seed …` and `island set tint …` do. Its being on the panel is what reads
 //! the wallpaper while `algorithm` is "palette"; take it off and nothing does.
 use super::{Ctx, PAD};
 use crate::{
     pen::{Action, Pen, Region},
-    settings::{Algorithm, Seed},
+    settings::{Algorithm, Seed, Tint},
     theme::Rgb,
 };
 use pango::Weight;
@@ -21,6 +21,11 @@ const ALGORITHMS: &[(&str, Algorithm, &str, &str)] = &[
     ("Vibrant", Algorithm::Vibrant, "vibrant", "The most saturated color there's a fair amount of"),
     ("Brightest", Algorithm::Brightest, "brightest", "The lightest, most colorful one"),
     ("Muted", Algorithm::Muted, "muted", "The most common soft color"),
+];
+const TINTS: &[(&str, Tint, &str, &str)] = &[
+    ("Neutral", Tint::Neutral, "neutral", "Grey glass"),
+    ("Accent", Tint::Accent, "accent", "Glass leaning toward the accent"),
+    ("Fill", Tint::Fill, "fill", "The whole bar in the accent, its text in the accent's ink"),
 ];
 const SEEDS: &[(&str, Seed, &str, &str)] = &[
     ("Bar", Seed::Bar, "bar", "The island's and the bar's background"),
@@ -45,11 +50,17 @@ fn chip(p: &mut Pen, label: &str, swatch: Option<Rgb>, on: bool, cmd: String, ti
     let pal = p.pal;
     let lead = lead(swatch);
     let r = (x, y, w, H);
-    p.fill(r, H / 2.0, if on { pal.accent } else { pal.fg }, if on { 0.22 } else { 0.07 });
+    // As every chip that's on: solid accent and its own ink, which theme.rs checks; a tint of
+    // the accent with accent text on it is checked nowhere, and vanishes on some palettes.
+    if on {
+        p.fill(r, H / 2.0, pal.accent, 1.0);
+    } else {
+        p.raised(r, H / 2.0);
+    }
     if let Some(c) = swatch {
         dot(p, c, x + 13.0, y + H / 2.0, 4.5);
     }
-    p.text(label, 12.0, Weight::Medium, if on { pal.accent } else { pal.fg }, x + 9.0 + lead, y + H / 2.0, -1.0);
+    p.text(label, 12.0, Weight::Medium, if on { pal.on_accent } else { pal.fg }, x + 9.0 + lead, y + H / 2.0, -1.0);
     p.regions.push(Region::new(r, H / 2.0, Action::Cmd(cmd)).tip(tip));
 }
 
@@ -109,5 +120,6 @@ pub fn panel(p: &mut Pen, c: &Ctx, y: f64) -> f64 {
     }
     let y = y + H + 8.0;
     let y = row(p, "Pick", y, ALGORITHMS, now, "colors", |a| found.and_then(|f| f.pick(a)));
-    row(p, "Use for", y, SEEDS, c.cfg.colors.seed, "seed", |_| None) + 6.0
+    let y = row(p, "Use for", y, SEEDS, c.cfg.colors.seed, "seed", |_| None);
+    row(p, "Tint", y, TINTS, c.cfg.ui.glass_tint, "tint", |_| None) + 6.0
 }

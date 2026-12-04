@@ -348,7 +348,10 @@ impl Glass {
     }
 }
 
-/// What color see-through glass is.
+/// The least of a glass level that `Tint::Fill` keeps.
+const FILL_ALPHA: f64 = 0.82;
+
+/// What color see-through glass is, or with `Fill` the island whatever it's made of.
 #[derive(serde::Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum Tint {
@@ -356,6 +359,8 @@ pub enum Tint {
     Neutral,
     /// The surface leaning toward the accent, so the glass carries the wallpaper's hue.
     Accent,
+    /// The accent itself, as the whole island, bar and frame, glass or not; text in its ink.
+    Fill,
 }
 
 /// Look and feel switches.
@@ -588,13 +593,16 @@ impl Config {
         Self::over(Self::written(), state)
     }
 
-    /// How solid backgrounds are in this style.
+    /// How solid backgrounds are in this style. Filled with the accent, the glass levels
+    /// keep enough of it to read as the accent; an opacity you set is still yours.
     pub fn alpha(&self, style: Style) -> f64 {
-        self.ui.opacity.unwrap_or(match () {
+        let level = match () {
             _ if self.blurred(style) => self.ui.glass.alpha(),
             _ if style == Style::Glass => 0.88,
             _ => 1.0,
-        })
+        };
+        let level = if self.ui.glass_tint == Tint::Fill { level.max(FILL_ALPHA) } else { level };
+        self.ui.opacity.unwrap_or(level)
     }
 
     pub fn blurred(&self, style: Style) -> bool {
