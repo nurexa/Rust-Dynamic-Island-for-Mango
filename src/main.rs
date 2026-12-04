@@ -1640,14 +1640,25 @@ impl App {
 
     fn draw(&mut self) {
         let App { islands, edges, sidebar, model, icons, cfg, compositor, qh, .. } = self;
-        for e in edges {
+        // The strip an island hangs from is the island's to draw, and the frame's palette
+        // hangs from the bottom border: hand over before either draws, and again if the
+        // island came home this frame.
+        let flipped = |islands: &[Island], e: &Edges| islands.iter().any(|i| i.output == e.output && i.flipped());
+        for e in edges.iter_mut() {
+            e.set_flipped(flipped(islands, e));
             e.flush(model, icons, cfg, qh);
         }
         if let Some(s) = sidebar {
             s.flush(model, icons, cfg, compositor, qh);
         }
-        for i in islands {
-            i.flush(model, icons, cfg, compositor, qh);
+        for i in islands.iter_mut() {
+            let band = edges.iter().find(|e| e.output == i.output).and_then(Edges::band);
+            i.flush(model, icons, cfg, compositor, qh, band);
+        }
+        for e in edges.iter_mut() {
+            if e.set_flipped(flipped(islands, e)) {
+                e.flush(model, icons, cfg, qh);
+            }
         }
     }
 
