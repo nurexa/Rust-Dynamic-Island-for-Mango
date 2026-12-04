@@ -33,6 +33,22 @@ pub struct Frame {
     changed: Option<Rect>,
     /// The only part of this buffer being redrawn, when it isn't the whole of it.
     pub patch: Option<Rect>,
+    /// What was cleared in this buffer: outside it, the buffer holds what it last had.
+    pub cleared: Rect,
+    /// Drawn outside the bounds, and changed on screen.
+    extra: Option<Rect>,
+}
+
+impl Frame {
+    /// Which buffer this is: the same one comes round again with what it held.
+    pub fn index(&self) -> usize {
+        self.index
+    }
+
+    /// Something drawn outside the bounds that has to reach the screen too.
+    pub fn damage(&mut self, r: Rect) {
+        self.extra = Some(self.extra.map_or(r, |e| union(e, r)));
+    }
 }
 
 fn union(a: Rect, b: Rect) -> Rect {
@@ -103,7 +119,10 @@ impl Canvas {
         let current = std::mem::replace(&mut self.drawn[index], self.newest) == self.newest;
         let only = changed.filter(|_| current);
         let (x, y, w, h) = only.unwrap_or_else(|| union(bounds, stale));
-        let (x, y, w, h) = (x.floor(), y.floor(), (x + w).ceil() - x.floor(), (y + h).ceil() - y.floor());
+        // Out to whole buffer pixels: a clear that stops partway into one leaves part of
+        // what was there, under what's drawn next.
+        let (x0, y0, x1, y1) = ((x * s).floor() / s, (y * s).floor() / s, ((x + w) * s).ceil() / s, ((y + h) * s).ceil() / s);
+        let (x, y, w, h) = (x0, y0, x1 - x0, y1 - y0);
         if only.is_some() {
             cr.rectangle(x, y, w, h);
             cr.clip();
@@ -112,12 +131,12 @@ impl Canvas {
         cr.set_operator(cairo::Operator::Clear);
         let _ = cr.fill();
         cr.set_operator(cairo::Operator::Over);
-        Some(Frame { cr, target, index, bounds, changed, patch: only.map(|_| (x, y, w, h)) })
+        Some(Frame { cr, target, index, bounds, changed, patch: only.map(|_| (x, y, w, h)), cleared: (x, y, w, h), extra: None })
     }
 
     /// Attach and damage. The caller commits, along with whatever else changed.
     pub fn present(&mut self, frame: Frame, surface: &WlSurface) {
-        let Frame { cr, target, index, bounds, changed, .. } = frame;
+        let Frame { cr, target, index, bounds, changed, extra, .. } = frame;
         drop(cr);
         target.finish();
         let (x, y, w, h) = changed.unwrap_or_else(|| union(bounds, self.shown));
@@ -125,7 +144,9 @@ impl Canvas {
         let s = self.scale.px();
         surface.set_buffer_scale(self.scale.buffer);
         let _ = self.buffers[index].0.attach_to(surface);
-        surface.damage_buffer((x * s).floor() as i32 - 2, (y * s).floor() as i32 - 2,
-                              (w * s).ceil() as i32 + 4, (h * s).ceil() as i32 + 4);
+        for (x, y, w, h) in std::iter::once((x, y, w, h)).chain(extra) {
+            surface.damage_buffer((x * s).floor() as i32 - 2, (y * s).floor() as i32 - 2,
+                                  (w * s).ceil() as i32 + 4, (h * s).ceil() as i32 + 4);
+        }
     }
 }

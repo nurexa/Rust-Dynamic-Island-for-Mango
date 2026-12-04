@@ -6,6 +6,7 @@
 use crate::{
     Model,
     canvas::Canvas,
+    edges::Band,
     scale::Scale,
     modules::{self, MAX_COMPACT_W, MAX_PANEL_H, PANEL_W, PILL_H},
     pen::{Action, Content, Rect, Scroll, View, is_slider},
@@ -211,6 +212,26 @@ pub struct Island {
     dirty: bool,
     /// Only the levels moved.
     live_dirty: bool,
+    /// The band either side of the island's stretch: what each buffer has of it, and
+    /// where, and what's on screen.
+    band_drawn: Vec<Option<(BandKey, [Rect; 2])>>,
+    band_shown: Option<BandKey>,
+    /// How much of the island's stretch this frame cleared, across: paint_chrome draws the
+    /// band there with the shape, and paint_band everywhere else, when a buffer needs it.
+    cleared_x: (f64, f64),
+}
+
+/// Everything the band's ends are drawn from.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct BandKey {
+    version: u64,
+    bg: crate::theme::Rgb,
+    fg: crate::theme::Rgb,
+    alpha: f64,
+    /// Not over a fullscreen window: only the island itself comes up over one.
+    shown: bool,
+    /// The frame's palette hangs from the bottom border, and draws that one instead.
+    flipped: bool,
 }
 
 /// The resting pill's shadow and background. The shadow strokes are the costliest
@@ -236,7 +257,7 @@ impl Island {
     #[allow(clippy::too_many_arguments)]
     pub fn new(output: wl_output::WlOutput, name: String, out: (f64, f64), scale: Scale, layer: LayerSurface,
                shm: &Shm, style: Style, state_pos: Option<(f64, f64)>, pinned: bool, tucked: bool) -> Option<Self> {
-        let size = surface_size(out, style);
+        let size = surface_size(out, style, scale);
         let canvas = Canvas::new(shm, size, scale)?;
         // An attached style keeps where the pill was for when it's a pill again.
         let pos = state_pos.map(|p| clamp_pos(p, out, 200.0));
@@ -260,6 +281,7 @@ impl Island {
             compact: None, panel: None, leaving: None, kind: (View::Main, None), scroll: 0.0, total: 0.0, scrolled_view: View::Main,
             compact_dirty: true, panel_dirty: true,
             frame_pending: false, drawn_at: None, dirty: true, live_dirty: false,
+            band_drawn: Vec::new(), band_shown: None, cleared_x: (0.0, 0.0),
         })
     }
 
@@ -274,6 +296,11 @@ impl Island {
     pub fn configured(&mut self) {
         self.configured = true;
         self.dirty = true;
+    }
+
+    /// Hanging from the bottom border: the frame's palette, until it's home again.
+    pub fn flipped(&self) -> bool {
+        self.flipped
     }
 
     pub fn wants_panel(&self) -> bool {
@@ -433,13 +460,15 @@ impl Island {
             self.compact_dirty = true;
             self.panel_dirty = true;
         }
-        let size = surface_size(out, self.style);
+        let size = surface_size(out, self.style, scale);
         if size != self.size {
             self.size = size;
             let (w, h) = scale.size(size);
             self.layer.set_size(w as u32, h as u32);
         }
         self.canvas.resize(size, scale);
+        self.band_drawn.clear();
+        self.band_shown = None;
         self.out = out;
         self.pos = self.pos.map(|p| clamp_pos(p, out, self.cw.target));
         let mut at = self.pos.filter(|_| !self.style.attached()).unwrap_or(self.home());
@@ -473,9 +502,13 @@ impl Island {
     /// Surface top-left on the output, keeping the whole panel on screen.
     fn surface_pos(&self) -> (f64, f64) {
         let (px, py) = (self.place.0.x, self.place.1.x);
-        let x = (px - self.size.0 / 2.0).clamp(0.0, (self.out.0 - self.size.0).max(0.0));
+        // Lined up with the strip it draws, which already sits on whole Wayland pixels.
+        let x = match self.span() {
+            Some((x, ..)) => x,
+            None => (px - self.size.0 / 2.0).clamp(0.0, (self.out.0 - self.size.0).max(0.0)).round(),
+        };
         let y = if self.opens_down() { (py - SHADOW).max(0.0) } else { py + PILL_H + SHADOW - self.size.1 };
-        (x.round(), y.clamp(0.0, (self.out.1 - self.size.1).max(0.0)).round())
+        (x, y.clamp(0.0, (self.out.1 - self.size.1).max(0.0)).round())
     }
 
     /// The tallest the panel can be from where the island sits.
@@ -690,9 +723,20 @@ impl Island {
     }
 
     /// Draw now if the compositor is ready for a frame, otherwise on its next callback.
-    pub fn flush(&mut self, m: &Model, icons: &mut Icons, cfg: &Config, compositor: &CompositorState, qh: &QueueHandle<crate::App>) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn flush(&mut self, m: &Model, icons: &mut Icons, cfg: &Config, compositor: &CompositorState, qh: &QueueHandle<crate::App>, band: Option<Band>) {
+        let key = self.span().is_some().then(|| BandKey {
+            version: band.as_ref().map_or(0, |b| b.version),
+            bg: m.pal.bg,
+            fg: m.pal.fg,
+            alpha: cfg.alpha(self.style),
+            shown: !(self.raised && crate::wm::covered(&m.clients, &m.monitors, &self.name)),
+            flipped: self.flipped,
+        });
+        self.dirty |= key != self.band_shown;
         if self.configured && (self.dirty || self.live_dirty) && !self.frame_pending {
-            self.render(m, icons, cfg, compositor, qh);
+            let band = band.unwrap_or(Band { content: None, hover: None, version: 0 });
+            self.render(m, icons, cfg, compositor, qh, key.map(|k| (&band, k)));
         }
     }
 
@@ -700,7 +744,7 @@ impl Island {
         self.frame_pending = false;
     }
 
-    fn render(&mut self, m: &Model, icons: &mut Icons, cfg: &Config, compositor: &CompositorState, qh: &QueueHandle<crate::App>) {
+    fn render(&mut self, m: &Model, icons: &mut Icons, cfg: &Config, compositor: &CompositorState, qh: &QueueHandle<crate::App>, band: Option<(&Band, BandKey)>) {
         let only_live = !self.dirty;
         self.live_dirty = false;
         self.rebuild(m, icons, cfg);
@@ -739,16 +783,26 @@ impl Island {
         }
 
         let shape = self.shape();
-        let bounds = if self.style.bar_like() {
-            // The band's middle is always the island's, all the way across.
-            (0.0, 0.0, self.size.0, (shape.y + shape.h + SHADOW).max(self.style.insets().top))
+        let bounds = if self.span().is_some() {
+            // The shape and the band it hangs from, there: the band is redrawn across what's
+            // cleared (paint_chrome), and the rest of it changes only with what it shows
+            // (paint_band). A bar's is its whole stretch, the frame's only round the shape.
+            let (x0, w) = if self.style.bar_like() {
+                let (at, wide) = middle(self.out, self.style, self.scale);
+                (at - self.surface_pos().0, wide)
+            } else {
+                (shape.x - SHADOW, shape.w + 2.0 * SHADOW)
+            };
+            let (y0, y1) = self.band_rows();
+            let (y0, y1) = (y0.min(shape.y - SHADOW).max(0.0), y1.max(shape.y + shape.h + SHADOW));
+            (x0, y0, w, y1 - y0)
         } else {
             (shape.x - SHADOW, shape.y - SHADOW, shape.w + 2.0 * SHADOW, shape.h + 2.0 * SHADOW)
         };
         self.alpha = cfg.alpha(self.style);
         self.blurred = cfg.blurred(self.style);
-        // A bar's chrome is a flat fill wider than the cache would be.
-        let resting = !animating && self.t.x == 0.0 && !self.style.bar_like();
+        // A band's chrome is a flat fill wider than the cache would be.
+        let resting = !animating && self.t.x == 0.0 && self.span().is_none();
         if resting {
             self.cache_chrome(shape, &m.pal);
         } else {
@@ -766,8 +820,31 @@ impl Island {
             Some(area) => self.canvas.begin_live(bounds, area),
             None => self.canvas.begin(bounds),
         };
-        let Some(frame) = frame else { return };
+        let Some(mut frame) = frame else { return };
+        let (at, wide) = middle(self.out, self.style, self.scale);
+        let m0 = at - self.surface_pos().0;
+        let (cx, cw) = (frame.cleared.0, frame.cleared.2);
+        self.cleared_x = (cx.max(m0), (cx + cw).min(m0 + wide));
         self.paint(&frame.cr, frame.patch, shape, &m.pal, animating, cfg, &m.levels);
+        if let (Some((band, key)), None) = (band, frame.patch) {
+            let i = frame.index();
+            if self.band_drawn.len() <= i {
+                self.band_drawn.resize(i + 1, None);
+            }
+            // Cleared past the island's stretch, this buffer lost its copy of the rest.
+            if cx < m0 - 0.01 || cx + cw > m0 + wide + 0.01 {
+                self.band_drawn[i] = None;
+            }
+            let held = self.band_drawn[i];
+            if held.map(|(k, _)| k) != Some(key) {
+                let ends = self.paint_band(&frame.cr, band, key, held.map(|(_, at)| at), &m.pal);
+                self.band_drawn[i] = Some((key, ends));
+                if self.band_shown != Some(key) {
+                    ends.into_iter().for_each(|r| frame.damage(r));
+                }
+            }
+        }
+        self.band_shown = band.map(|(_, k)| k);
         self.drawn_at = Some(now);
 
         let surface = self.layer.wl_surface();
@@ -956,6 +1033,90 @@ impl Island {
         let _ = cr.restore();
     }
 
+    /// The strip along the edge the island hangs from, all of it but what this frame
+    /// cleared (paint_chrome has that), as the strip would have drawn it, and what the
+    /// strip shows there. Drawn into a buffer only when that buffer's copy is out of date,
+    /// so a frame of the morph costs what it did. Clears where the buffer had it before;
+    /// returns where it is now.
+    fn paint_band(&self, cr: &Context, band: &Band, key: BandKey, before: Option<[Rect; 2]>, pal: &crate::theme::Palette) -> [Rect; 2] {
+        let Some((x, y, w, h)) = self.span() else { return [(0.0, 0.0, 0.0, 0.0); 2] };
+        let (sx, sy) = self.surface_pos();
+        let (x, y) = (x - sx, y - sy);
+        let (c0, c1) = self.cleared_x;
+        let (c0, c1) = if c1 > c0 { (c0, c1) } else { (x + w, x + w) };
+        let ends = [(x, y, c0 - x, h), (c1, y, x + w - c1, h)];
+        let full = self.extent();
+        let _ = cr.save();
+        // Never into what this frame cleared and drew.
+        cr.rectangle(0.0, 0.0, c0, full.1);
+        cr.rectangle(c1, 0.0, full.0 - c1, full.1);
+        cr.clip();
+        for &(x, y, w, h) in before.iter().flatten().chain(&ends) {
+            cr.rectangle(x, y, w, h);
+        }
+        cr.clip();
+        cr.set_operator(cairo::Operator::Clear);
+        let _ = cr.paint();
+        cr.set_operator(cairo::Operator::Over);
+        let _ = cr.restore();
+        if !key.shown {
+            return ends;
+        }
+        let _ = cr.save();
+        for &(x, y, w, h) in &ends {
+            cr.rectangle(x, y, w, h);
+        }
+        cr.clip();
+        let _ = cr.save();
+        cr.translate(-sx, -sy);
+        let on = |v: f64| self.scale.on(v);
+        if self.style == Style::Glass {
+            let (bx, by, bw, bh) = self.style.band(self.out.0);
+            let (bx, by) = (on(bx), on(by));
+            crate::pen::rounded_rect(cr, bx, by, on(bx + bw) - bx, on(by + bh) - by, style::GLASS_R);
+        } else {
+            let (w, h) = self.out;
+            let i = self.style.insets();
+            let i = style::Insets { left: on(i.left), top: on(i.top), right: w - on(w - i.right), bottom: h - on(h - i.bottom) };
+            style::frame(cr, self.out, i, style::FRAME_R);
+        }
+        cr.set_source_rgba(pal.bg.0, pal.bg.1, pal.bg.2, key.alpha);
+        let _ = cr.fill();
+        let _ = cr.restore();
+        // In the strip's own coordinates, which start where this surface's band does.
+        if let Some(c) = band.content && cr.set_source_surface(&c.surf, x, y).is_ok() {
+            let _ = cr.paint();
+        }
+        if let Some(reg) = band.hover {
+            let (rx, ry, rw, rh) = reg.rect;
+            crate::pen::rounded_rect(cr, x + rx, y + ry, rw, rh, reg.radius);
+            cr.set_source_rgba(pal.fg.0, pal.fg.1, pal.fg.2, 0.1);
+            let _ = cr.fill();
+        }
+        let _ = cr.restore();
+        ends
+    }
+
+    /// The strip along the edge the island hangs from, which the island draws (see
+    /// `edges::Band`), on the output. None for the styles with no strips.
+    fn span(&self) -> Option<Rect> {
+        edge_span(self.out, self.style, self.flipped, self.scale)
+    }
+
+    /// The rows of the band the shape hangs from, in this surface's coordinates, as the
+    /// outline has them.
+    fn band_rows(&self) -> (f64, f64) {
+        let on = |v: f64| self.scale.on(v);
+        match self.style {
+            Style::Frame if self.flipped => {
+                let full_h = self.extent().1;
+                (full_h - on(style::BORDER), full_h)
+            }
+            Style::Glass => (on(style::FLOAT), on(self.style.insets().top)),
+            _ => (0.0, on(self.style.insets().top)),
+        }
+    }
+
     /// While the split style has two bodies: the pill's width, and where the bubble starts.
     fn parted(&self, sh: Shape, t: f64) -> Option<(f64, f64)> {
         let b = self.bud.x * (1.0 - smooth(t / 0.35)) * (1.0 - self.k.x.clamp(0.0, 1.0));
@@ -974,30 +1135,25 @@ impl Island {
         if self.style.attached() {
             // Flat, exactly like the band it's joined to: that's what hides the seam.
             let _ = cr.save();
-            let border = self.scale.on(self.style.insets().top);
-            let (full_w, full_h) = self.extent();
-            if self.alpha < 1.0 && self.style == Style::Frame {
-                // Two see-through layers would show the border it grows out of as a darker band.
-                // They meet on a pixel boundary, as the strip draws it: an antialiased row
-                // on both would be two half-covered layers, a lighter line between them.
-                let (y, h) = if self.flipped { (0.0, full_h - border) } else { (border, full_h - border) };
-                cr.rectangle(0.0, y, full_w, h);
-                cr.clip();
-            }
-            if self.style.bar_like() {
-                // The strip paints the whole band; the island only what grows below it. Leaving
-                // the band to one layer is what keeps it one shade: Mango blurs what's under a
-                // layer, so an island over the strip would blur the strip's tint into its own.
-                let sx = self.surface_pos().0;
-                let (x, y, w, h) = self.style.band(self.out.0);
-                let (y0, y1) = (self.scale.on(y), self.scale.on(y + h));
-                cr.rectangle(0.0, 0.0, full_w, full_h);
-                cr.rectangle(x - sx, y0, w, y1 - y0);
-                cr.set_fill_rule(cairo::FillRule::EvenOdd);
-                cr.clip();
-                cr.set_fill_rule(cairo::FillRule::Winding);
-            }
             self.outline(cr, sh, t);
+            let (x0, x1) = self.cleared_x;
+            if self.span().is_some() && x1 > x0 {
+                // The band it hangs from, one fill with the shape, across as much of the
+                // island's stretch as this frame cleared: the buffer still has the rest. The
+                // strip's ends either side are this surface's too (paint_band): with the
+                // compositor blurring behind both, a strip under the island would have its
+                // tint blurred into the island's and counted twice, a darker stretch
+                // wherever the two meet.
+                let (y0, y1) = self.band_rows();
+                // Wound the way the outline is, so where they overlap is filled once and not
+                // cancelled out: the outline is drawn mirrored when it hangs from the bottom.
+                let (ya, yb) = if self.flipped { (y1, y0) } else { (y0, y1) };
+                cr.move_to(x0, ya);
+                cr.line_to(x1, ya);
+                cr.line_to(x1, yb);
+                cr.line_to(x0, yb);
+                cr.close_path();
+            }
             cr.set_source_rgba(r, g, b, self.alpha);
             let _ = cr.fill();
             let _ = cr.restore();
@@ -1431,17 +1587,31 @@ pub(crate) fn live_bounds(live: &[Live], origin: (f64, f64)) -> Option<Rect> {
     (!live.is_empty()).then_some((x0 + origin.0, y0 + origin.1, x1 - x0, y1 - y0))
 }
 
-/// Fits the tallest panel, so opening never needs a layer resize.
-fn surface_size(out: (f64, f64), style: Style) -> (f64, f64) {
+/// How far the shape can reach: the tallest panel, so opening never needs a layer resize.
+fn reach(out: (f64, f64), style: Style) -> (f64, f64) {
     let compact = if style == Style::Split { MAX_COMPACT_W + modules::BUBBLE_W } else { MAX_COMPACT_W };
     let w = (PANEL_W.max(compact) + 2.0 * SHADOW).min(out.0);
     let h = (MAX_PANEL_H + 2.0 * SHADOW + SLACK).min(out.1);
     (w.floor(), h.floor())
 }
 
-/// The stretch of a bar that is the island's to paint: exactly its surface, in units.
+/// The surface: its reach, or where there's a strip to hang from, that strip's whole
+/// length, which it draws all of.
+fn surface_size(out: (f64, f64), style: Style, scale: Scale) -> (f64, f64) {
+    let (w, h) = reach(out, style);
+    (edge_span(out, style, false, scale).map_or(w, |(_, _, w, _)| w), h)
+}
+
+/// The strip along the edge the island hangs from, on whole Wayland pixels as the strip
+/// itself sits. The island's surface starts at the same x, so what the strip shows lands
+/// on the island at the same coordinates.
+fn edge_span(out: (f64, f64), style: Style, flipped: bool, scale: Scale) -> Option<Rect> {
+    crate::edges::edge_strip(out, style, flipped).map(|r| scale.snap(r))
+}
+
+/// The stretch of a bar the shape can reach, in units: what the bar's ends leave free.
 pub(crate) fn middle(out: (f64, f64), style: Style, scale: Scale) -> (f64, f64) {
-    let size = surface_size(out, style);
+    let size = reach(out, style);
     let x = (home(out, style).0 - size.0 / 2.0).clamp(0.0, (out.0 - size.0).max(0.0)).round();
     (f64::from(scale.wl(x)) / scale.ui, f64::from(scale.size(size).0) / scale.ui)
 }
@@ -1482,5 +1652,23 @@ mod tests {
     fn positions_stay_on_screen() {
         assert_eq!(clamp_pos((-50.0, 5000.0), (1920.0, 1080.0), 200.0), (104.0, 1044.0));
         assert_eq!(clamp_pos((960.0, 500.0), (1920.0, 1080.0), 200.0), (960.0, 500.0));
+    }
+
+    #[test]
+    fn the_island_lines_up_with_the_strip_it_draws() {
+        for ui in [1.0, 1.25, 1.5] {
+            let scale = Scale { buffer: 1, ui };
+            let out = scale.units((1920.0, 1080.0));
+            for style in [Style::Glass, Style::Bar, Style::Frame] {
+                for flipped in [false, true] {
+                    let (x, _, w, _) = edge_span(out, style, flipped, scale).unwrap();
+                    let (at, wide) = middle(out, style, scale);
+                    assert!(x <= at && at + wide <= x + w, "{style:?} at {ui}: the island's stretch is inside the strip");
+                    assert_eq!(scale.size(surface_size(out, style, scale)).0, scale.wl(x + w) - scale.wl(x), "{style:?} at {ui}");
+                }
+            }
+            assert!(edge_span(out, Style::Notch, false, scale).is_none());
+            assert_eq!(surface_size(out, Style::Pill, scale), reach(out, Style::Pill));
+        }
     }
 }

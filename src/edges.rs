@@ -56,6 +56,29 @@ fn strips(out: (f64, f64), style: Style) -> Vec<(Side, Rect)> {
     }
 }
 
+/// The stretch of strip along the edge the island hangs from, which the island draws:
+/// the bar's whole band, or the frame's top border (its bottom one while the palette
+/// grows out of that) between its inner corners. The corners stay with the strip, so
+/// the two layers meet only across the border's few rows, never across the rail.
+pub(crate) fn edge_strip(out: (f64, f64), style: Style, flipped: bool) -> Option<Rect> {
+    let side = owned(style, flipped)?;
+    let (_, r) = strips(out, style).into_iter().find(|(s, _)| *s == side)?;
+    if style != Style::Frame {
+        return Some(r);
+    }
+    let i = style.insets();
+    let (x0, x1) = (i.left + style::FRAME_R, out.0 - i.right - style::FRAME_R);
+    Some((x0, r.1, (x1 - x0).max(0.0), r.3))
+}
+
+fn owned(style: Style, flipped: bool) -> Option<Side> {
+    match style {
+        Style::Frame if flipped => Some(Side::Bottom),
+        Style::Frame | Style::Bar | Style::Glass => Some(Side::Top),
+        _ => None,
+    }
+}
+
 /// The part of a strip that's solid, in its own coordinates.
 fn solid(side: Side, (_, _, w, h): Rect, i: Insets) -> Rect {
     match side {
@@ -76,6 +99,18 @@ struct Strip {
     content: Option<Content>,
     hover: Option<usize>,
     bg: Option<(Rgb, f64)>,
+    /// Showing nothing: the island draws this one (see `Band`), and it only takes clicks.
+    cleared: bool,
+}
+
+/// The strip the island hangs from, and what it shows, for the island to draw: with blur
+/// behind both, one layer's tint under the other's blur would be counted twice wherever
+/// they meet, so the whole band is the island's one fill. The strip keeps the clicks.
+pub struct Band<'a> {
+    pub content: Option<&'a Content>,
+    pub hover: Option<&'a crate::pen::Region>,
+    /// Changes whenever any of it does.
+    pub version: u64,
 }
 
 /// An invisible pixel that holds one edge's space: a drawn strip is bigger than
@@ -93,6 +128,9 @@ pub struct Edges {
     strips: Vec<Strip>,
     reserves: Vec<Reserve>,
     pressed: Option<crate::pen::Region>,
+    version: u64,
+    /// The strip the island is drawing.
+    owned: Option<Side>,
 }
 
 /// Where an edge event landed.
@@ -146,9 +184,9 @@ impl Edges {
             let (sx, sy, sw, sh) = solid(side, rect, i);
             let layer = create(Anchor::TOP | Anchor::LEFT, -1, (wl.0 as u32, wl.1 as u32), at, Some((sx * u, sy * u, sw * u, sh * u)));
             let canvas = Canvas::new(shm, size, scale)?;
-            drawn.push(Strip { side, rect, layer, canvas, configured: false, waiting: false, dirty: true, content: None, hover: None, bg: None });
+            drawn.push(Strip { side, rect, layer, canvas, configured: false, waiting: false, dirty: true, content: None, hover: None, bg: None, cleared: false });
         }
-        Some(Edges { output: output.clone(), name: name.to_owned(), out, style, strips: drawn, reserves, pressed: None })
+        Some(Edges { output: output.clone(), name: name.to_owned(), out, style, strips: drawn, reserves, pressed: None, version: 0, owned: owned(style, false) })
     }
 
     pub fn configured(&mut self, layer: &LayerSurface) {
@@ -178,6 +216,25 @@ impl Edges {
         matches!((self.style, side), (Style::Frame, Side::Left) | (Style::Bar | Style::Glass, Side::Top))
     }
 
+    /// Which border the frame's island hangs from: that strip is the island's to draw.
+    pub fn set_flipped(&mut self, flipped: bool) -> bool {
+        let owned = owned(self.style, flipped);
+        if owned == self.owned {
+            return false;
+        }
+        self.owned = owned;
+        self.strips.iter_mut().for_each(|s| s.dirty = true);
+        true
+    }
+
+    /// The strip the island hangs from, for it to draw.
+    pub fn band(&self) -> Option<Band<'_>> {
+        let s = self.strips.iter().find(|s| Some(s.side) == self.owned)?;
+        let content = s.content.as_ref();
+        let hover = s.hover.and_then(|i| content?.regions.get(i)).filter(|r| !r.inert());
+        Some(Band { content, hover, version: self.version })
+    }
+
     /// Something the rail or the bar's ends show has changed.
     pub fn invalidate(&mut self) {
         for i in 0..self.strips.len() {
@@ -195,7 +252,12 @@ impl Edges {
             let s = &mut self.strips[i];
             let look = (m.pal.bg, cfg.alpha(self.style));
             s.dirty |= s.bg != Some(look);
-            if !(s.configured && s.dirty && !s.waiting) {
+            // What of it the island draws, if any: all of a bar's, the frame's between its corners.
+            let island = (Some(s.side) == self.owned)
+                .then(|| edge_strip(self.out, self.style, s.side == Side::Bottom).map(|r| s.canvas.scale().snap(r)))
+                .flatten();
+            let owned = island.is_some_and(|(ix, _, iw, _)| ix <= s.rect.0 + 0.01 && ix + iw >= s.rect.0 + s.rect.2 - 0.01);
+            if !(s.configured && s.dirty && (owned && s.cleared || !s.waiting)) {
                 continue;
             }
             let (x, y, w, h) = s.rect;
@@ -209,10 +271,32 @@ impl Edges {
                     }
                 };
             }
+            if owned {
+                // The island draws all of it; this only has to be mapped, to take clicks.
+                // Clearing what it last drew: an untouched buffer is clear already.
+                if !s.cleared {
+                    let Some(frame) = s.canvas.begin((0.0, 0.0, 0.0, 0.0)) else { continue };
+                    let surface = s.layer.wl_surface();
+                    s.canvas.present(frame, surface);
+                    surface.frame(qh, FrameCallbackData(surface.clone()));
+                    s.layer.commit();
+                    s.waiting = true;
+                    s.cleared = true;
+                }
+                s.dirty = false;
+                s.bg = Some(look);
+                self.version += 1;
+                continue;
+            }
             let Some(frame) = s.canvas.begin((0.0, 0.0, w, h)) else { continue };
             let cr = &frame.cr;
             let _ = cr.save();
             cr.translate(-x, -y);
+            if let Some((ix, _, iw, _)) = island {
+                cr.rectangle(x, y, ix - x, h);
+                cr.rectangle(ix + iw, y, x + w - ix - iw, h);
+                cr.clip();
+            }
             // Straight edges on whole device pixels, where the island's own fill meets them.
             let scale = s.canvas.scale();
             let on = |v: f64| scale.on(v);
@@ -247,6 +331,7 @@ impl Edges {
             s.layer.commit();
             s.waiting = true;
             s.dirty = false;
+            s.cleared = false;
             s.bg = Some(look);
         }
     }
@@ -318,6 +403,23 @@ mod tests {
         let bytes: f64 = s.iter().map(|(_, r)| r.2 * r.3 * 4.0).sum();
         assert!(bytes < 1024.0 * 1024.0, "a megabyte at 1080p at most: {bytes}");
         assert!(strips(out, Style::Notch).is_empty());
+    }
+
+    #[test]
+    fn the_island_draws_the_strip_it_hangs_from_and_the_corners_stay() {
+        let out = (1920.0, 1080.0);
+        assert_eq!(edge_strip(out, Style::Bar, false), top_of(out, Style::Bar));
+        assert_eq!(edge_strip(out, Style::Glass, true), top_of(out, Style::Glass), "only the frame's palette flips");
+        let i = Style::Frame.insets();
+        let (x, y, w, _) = edge_strip(out, Style::Frame, false).unwrap();
+        assert_eq!((x, y, x + w), (i.left + style::FRAME_R, 0.0, out.0 - i.right - style::FRAME_R));
+        let (_, y, _, h) = edge_strip(out, Style::Frame, true).unwrap();
+        assert_eq!(y + h, out.1, "the bottom border while the palette hangs from it");
+        assert_eq!(edge_strip(out, Style::Pill, false), None);
+    }
+
+    fn top_of(out: (f64, f64), style: Style) -> Option<Rect> {
+        strips(out, style).into_iter().find(|(s, _)| *s == Side::Top).map(|(_, r)| r)
     }
 
     #[test]

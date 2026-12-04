@@ -100,6 +100,14 @@ Set `blur_optimized=0` too. Optimized, Mango blurs only the wallpaper, once, and
 rounded corners' antialiased pixels show that cached blur instead of the window behind
 them: over a dark window, a vivid 1 px fringe round the island.
 
+Two things that follow from how Mango blurs layers, and that the island can't change:
+it blurs a pixel fully as soon as it's the least bit covered, so a rounded edge's
+outermost antialiased pixels show the whole blur, a faint stair-step along curves on a
+bright wallpaper (`blur_params_brightness = 1` and `blur_params_saturation = 1` make it
+all but vanish); and unoptimized, the blur reaches past the bar (2^(passes+1) × radius
+pixels), so the windows just under it tint its lower half, and switching workspaces
+slides that tint along with them.
+
 `[ui] glass` sets how see-through it is while blurred, and `glass_tint` its color:
 `neutral` grey, or `accent`, leaning toward the palette's accent. `fill` makes the whole
 island, bar and frame the accent itself, blurred or not (at least 82% solid while blurred,
@@ -433,8 +441,12 @@ Why it doesn't use the obvious approach in a few places:
 - **There's no screen-sized surface.** The frame is four thin strips, under a megabyte at
   1080p where one fullscreen buffer pair is 16. Four invisible pixels hold the space,
   because a strip with corners on it is bigger than what it reserves.
-- **Joins are one shape.** An attached island draws the piece of band it hangs from, in
-  the same opaque color, so there's no seam to line up.
+- **Joins are one shape.** An attached island draws the strip it hangs from: all of the
+  bar's band, the frame's border between its corners. Its surface runs the strip's
+  length and the strip itself only takes clicks. With blur behind both, Mango blurs
+  whatever is under a layer, strips included, so a strip's tint under the island would
+  be counted twice: a darker stretch wherever they meet. Only the island's own stretch
+  is redrawn as it moves; the rest is drawn once per buffer.
 - **Visualizers repaint a rectangle.** They're an overlay on cached content, so a frame
   costs their own few pixels and nothing is laid out again.
 - **Rendering is CPU only.** Cairo draws into shared memory with no GL context. Content
