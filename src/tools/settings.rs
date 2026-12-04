@@ -297,7 +297,7 @@ impl Build {
         for name in self.options(from).into_iter().filter(|o| !list.contains(o)) {
             let mut with = list.clone();
             with.push(name.clone());
-            rows.push(Item::new(format!("Add {}", named(&name)), Icon::None, write(with, 0)).tail(Tail::Value("+".into())));
+            rows.push(Item::new(format!("Add {}", named(&name)), Icon::None, write(with, 0)).tail(Tail::Mark("add")));
         }
         rows.push(reset(key, 0));
         rows
@@ -310,7 +310,7 @@ impl Build {
         let set = |v: Json, up: usize| change(vec![(key.to_vec(), Some(v))], up);
         let choice = |label: String, on: bool, v: Json| {
             let row = Item::new(label, Icon::None, set(v, 1));
-            if on { row.tail(Tail::Value("✓".into())) } else { row }
+            if on { row.tail(Tail::Mark("check")) } else { row }
         };
         let (act, tail) = match kind {
             Kind::Switch => {
@@ -339,7 +339,7 @@ impl Build {
             Kind::Opacity => {
                 let now = v.as_f64();
                 let auto = Item::new("Follows the style", Icon::None, change(vec![(key.to_vec(), None)], 1));
-                let mut rows = vec![back(), if now.is_none() { auto.tail(Tail::Value("✓".into())) } else { auto }];
+                let mut rows = vec![back(), if now.is_none() { auto.tail(Tail::Mark("check")) } else { auto }];
                 rows.extend([1.0, 0.9, 0.8, 0.7, 0.6, 0.5].map(|o| choice(number(o, "×"), now == Some(o), json!(o))));
                 rows.push(typed("Type a number", "Opacity: 0.3 to 1", key, "", Input::Number { min: 0.3, max: 1.0, whole: false }, 1));
                 (Act::Open(rows), now.map_or("Follows the style".into(), |o| number(o, "×")))

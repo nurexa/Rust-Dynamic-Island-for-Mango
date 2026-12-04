@@ -112,6 +112,8 @@ pub enum Tail {
     None,
     Switch(bool),
     Value(String),
+    /// One of the island's icons in a value's chip: `check` for the chosen one, `add`.
+    Mark(&'static str),
     /// Opens a page.
     More,
 }
