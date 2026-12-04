@@ -984,16 +984,20 @@ impl Island {
                 cr.rectangle(0.0, y, full_w, h);
                 cr.clip();
             }
-            self.outline(cr, sh, t);
             if self.style.bar_like() {
-                // The strip leaves this stretch of the band to the island: one fill, one layer,
-                // out to the surface's last whole pixel, which is where the strip's gap ends.
+                // The strip paints the whole band; the island only what grows below it. Leaving
+                // the band to one layer is what keeps it one shade: Mango blurs what's under a
+                // layer, so an island over the strip would blur the strip's tint into its own.
                 let sx = self.surface_pos().0;
                 let (x, y, w, h) = self.style.band(self.out.0);
-                let (x0, x1) = ((x - sx).max(0.0), (x + w - sx).min(full_w));
                 let (y0, y1) = (self.scale.on(y), self.scale.on(y + h));
-                cr.rectangle(x0, y0, x1 - x0, y1 - y0);
+                cr.rectangle(0.0, 0.0, full_w, full_h);
+                cr.rectangle(x - sx, y0, w, y1 - y0);
+                cr.set_fill_rule(cairo::FillRule::EvenOdd);
+                cr.clip();
+                cr.set_fill_rule(cairo::FillRule::Winding);
             }
+            self.outline(cr, sh, t);
             cr.set_source_rgba(r, g, b, self.alpha);
             let _ = cr.fill();
             let _ = cr.restore();

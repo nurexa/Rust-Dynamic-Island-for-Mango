@@ -229,15 +229,6 @@ impl Edges {
             cr.set_source_rgba(r, g, b, look.1);
             let _ = cr.fill();
             let _ = cr.restore();
-            if self.style.bar_like() {
-                // The island paints the middle: two see-through layers would show where they overlap.
-                let (at, wide) = crate::island::middle(self.out, self.style, s.canvas.scale());
-                let _ = cr.save();
-                cr.rectangle(at - x, 0.0, wide, h);
-                cr.set_operator(cairo::Operator::Clear);
-                let _ = cr.fill();
-                let _ = cr.restore();
-            }
             if let Some(c) = &s.content {
                 if cr.set_source_surface(&c.surf, 0.0, 0.0).is_ok() {
                     let _ = cr.paint();
