@@ -1,7 +1,7 @@
 //! Changes to config.toml from Settings. The file is the owner's: their comments,
 //! order and spacing stay, a change that doesn't parse is never written, and what
 //! was there before the last change is beside it as config.toml.bak.
-use crate::settings::Config;
+use crate::settings::{Config, brief};
 use serde_json::Value as Json;
 use std::{fs, path::Path};
 use toml_edit::{Array, ArrayOfTables, DocumentMut, Item, Table, TableLike, Value};
@@ -130,14 +130,13 @@ fn set(table: &mut dyn TableLike, key: &[String], new: Option<&Json>) -> Result<
 
 /// The text with the changes made, checked to still be a config.
 fn edited(src: &str, changes: &[Change]) -> Result<String, String> {
-    let first_line = |e: &dyn std::fmt::Display| e.to_string().lines().next().unwrap_or_default().to_owned();
-    toml::from_str::<Config>(src).map_err(|e| format!("config.toml has an error, so it's untouched: {}", first_line(&e)))?;
-    let mut doc: DocumentMut = src.parse().map_err(|e| format!("config.toml doesn't read: {}", first_line(&e)))?;
+    toml::from_str::<Config>(src).map_err(|e| format!("config.toml has an error, so it's untouched: {}", brief(&e)))?;
+    let mut doc: DocumentMut = src.parse().map_err(|e| format!("config.toml doesn't read: {}", brief(&e)))?;
     for (key, new) in changes {
         set(doc.as_table_mut(), key, new.as_ref())?;
     }
     let out = doc.to_string();
-    toml::from_str::<Config>(&out).map_err(|e| format!("not saved, the island wouldn't take it: {}", first_line(&e)))?;
+    toml::from_str::<Config>(&out).map_err(|e| format!("not saved, the island wouldn't take it: {}", brief(&e)))?;
     Ok(out)
 }
 
@@ -209,6 +208,21 @@ mod tests {
         let out = edited(&out, &[(path("custom.0"), None)]).unwrap();
         assert!(toml::from_str::<Config>(&out).unwrap().custom.is_empty());
         assert!(edited(&out, &[(path("custom.3.exec"), Some(json!("x")))]).is_err());
+    }
+
+    #[test]
+    fn a_key_already_there_is_changed_in_place_never_added_twice() {
+        // toml_edit reads the file whole, so a key it sets is the one already there, if any.
+        let src = "font = \"Inter\"\npanel = [\"clock\"]\n\n[ui]\nscale = 1.0\n";
+        let out = edited(src, &[(path("panel"), Some(json!(["clock", "colors"])))]).unwrap();
+        assert_eq!(out.matches("panel").count(), 1, "{out}");
+        let out = edited(&out, &[(path("panel"), Some(json!(["status"]))), (path("panel"), Some(json!(["clock"])))]).unwrap();
+        assert_eq!((out.matches("panel").count(), toml::from_str::<Config>(&out).unwrap().panel), (1, vec!["clock".to_owned()]));
+        // A `panel` someone put inside a table is that table's, and the island's is added once at the top.
+        let out = edited("[ui]\npanel = [\"x\"]\n", &[(path("panel"), Some(json!(["clock"])))]).unwrap();
+        assert!(out.starts_with("panel = [\"clock\"]\n"), "{out}");
+        let twice = edited("panel = []\npanel = [\"clock\"]\n", &[(path("font"), Some(json!("x")))]).unwrap_err();
+        assert!(twice.contains("line 2, column 1: duplicate key"), "{twice}");
     }
 
     #[test]

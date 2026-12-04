@@ -76,7 +76,7 @@ the bar's background, the default), `accent`, or `both`. The same contrast rules
 it, so a bright pick makes a light island with dark text. `palette`, the default, leaves
 the palette file as it is and reads nothing.
 
-The island reads the still that `wall` hands to `on_change` (with your own wallpaper
+The island reads the full-size still `wall` makes of each wallpaper (with your own wallpaper
 setter, run `island wall /path/to/image` after it), once per wallpaper on a worker thread,
 and remembers it across restarts. A 1440p still takes about 60 ms there (a 4K JPEG 200 ms),
 its decoded pixels are freed straight away, and what's kept costs about 0.15 MB of PSS.
@@ -96,6 +96,10 @@ for all layers, so other see-through ones (launchers, notification daemons) blur
 unless they have a `no_blur` rule. Without it glass is just see-through, and `island
 doctor` says so.
 
+Set `blur_optimized=0` too. Optimized, Mango blurs only the wallpaper, once, and the
+rounded corners' antialiased pixels show that cached blur instead of the window behind
+them: over a dark window, a vivid 1 px fringe round the island.
+
 `[ui] glass` sets how see-through it is while blurred, and `glass_tint` its color:
 `neutral` grey, or `accent`, leaning toward the palette's accent. An `opacity` you set
 wins over the level's. Text keeps 4.5:1 over a bright wallpaper at every level: on clear
@@ -104,7 +108,7 @@ the island sinks darker to make room for it.
 | `glass` | Fill | Feel | Mango blur that suits it |
 |---|---|---|---|
 | `clear` | 55% | The wallpaper, recognisably | `blur_params_num_passes = 2`, `blur_params_radius = 4`, `blur_params_noise = 0.01` |
-| `light` (default) | 68% | As before this setting | Mango's defaults: `num_passes = 2`, `radius = 5` |
+| `light` (default) | 68% | The wallpaper, softened | Mango's defaults: `num_passes = 2`, `radius = 5` |
 | `frosted` | 76%, faint milky veil | Shapes, no detail | `blur_params_num_passes = 3`, `blur_params_radius = 6`, `blur_params_noise = 0.03` |
 | `heavy` | 86%, milkier | Only color comes through | `blur_params_num_passes = 4`, `blur_params_radius = 7`, `blur_params_noise = 0.04` |
 

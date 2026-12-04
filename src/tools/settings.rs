@@ -64,7 +64,7 @@ const PAGES: &[Page] = &[
         s("ui.scale", "Size", "Everything, bigger or smaller", num(&[0.75, 0.85, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0], "×", 0.75, 2.0, false)),
         s("ui.blur", "Background blur", "Auto is glass only", Kind::Pick(&["auto", "on", "off"])),
         s("ui.glass", "Glass", "How see-through it is, blurred", Kind::Pick(&["clear", "light", "frosted", "heavy"])),
-        s("ui.glass_tint", "Glass tint", "Grey, or the wallpaper's hue", Kind::Pick(&["neutral", "accent"])),
+        s("ui.glass_tint", "Glass tint", "Grey, or leaning toward the accent", Kind::Pick(&["neutral", "accent"])),
         s("ui.opacity", "Opacity", "How solid backgrounds are", Kind::Opacity),
         s("ui.solid_icons", "Filled icons", "Off draws thin outlines", Kind::Switch),
         s("icon_style", "App icons", "Glyph follows the colors, color is the apps' own", Kind::Pick(&["glyph", "color"])),

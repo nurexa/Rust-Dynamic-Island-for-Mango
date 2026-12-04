@@ -70,21 +70,28 @@ fn state(c: &Ctx) -> Vec<Button> {
     list
 }
 
-/// One tray icon in a square `slot` wide.
-fn tray(p: &mut Pen, c: &Ctx, i: usize, x: f64, y: f64, slot: f64) {
+/// Tray item `i`'s picture, `size` square: its own image, a mask in the text's color, or
+/// its title's first letter.
+pub(super) fn tray_icon(p: &mut Pen, c: &Ctx, i: usize, x: f64, y: f64, size: f64) {
     let (item, icon) = &c.m.tray[i];
-    let size = (slot * 0.64).round();
-    let at = (slot - size) / 2.0;
     match icon {
-        Some((img, false)) => p.image(img, x + at, y + at, size, 1.0),
+        Some((img, false)) => p.image(img, x, y, size, 1.0),
         Some((mask, true)) => {
             let s = mask.width() as f64 / size;
             mask.set_device_scale(s, s);
             p.set(p.pal.fg, 1.0);
-            let _ = p.cr.mask_surface(mask, x + at, y + at);
+            let _ = p.cr.mask_surface(mask, x, y);
         }
-        None => p.letter(&item.title, size, x + at, y + at, 1.0),
+        None => p.letter(&item.title, size, x, y, 1.0),
     }
+}
+
+/// One tray icon in a square `slot` wide.
+fn tray(p: &mut Pen, c: &Ctx, i: usize, x: f64, y: f64, slot: f64) {
+    let size = (slot * 0.64).round();
+    let at = (slot - size) / 2.0;
+    tray_icon(p, c, i, x + at, y + at, size);
+    let item = &c.m.tray[i].0;
     p.regions.push(Region::new((x, y, slot, slot), slot / 3.0, Action::TrayClick(i))
         .right(Action::TrayRight(i)).middle(Action::TrayMiddle(i)).tip(item.title.clone()));
 }

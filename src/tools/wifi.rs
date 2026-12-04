@@ -8,7 +8,7 @@ use std::{
     fs,
     io::Write,
     os::unix::fs::OpenOptionsExt,
-    path::PathBuf,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicUsize, Ordering},
 };
@@ -323,6 +323,7 @@ struct Secret(PathBuf);
 impl Secret {
     fn new(line: &str) -> Option<Secret> {
         let dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
+        sweep(&dir);
         static N: AtomicUsize = AtomicUsize::new(0);
         let path = dir.join(format!("island-wifi-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
         let _ = fs::remove_file(&path);
@@ -336,6 +337,19 @@ impl Secret {
 impl Drop for Secret {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.0);
+    }
+}
+
+/// Password files of an island that ended mid-connect, so never dropped them: a kill or a
+/// quit doesn't wait for a worker. Whichever process named it is gone.
+fn sweep(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let pid = name.to_str().and_then(|n| n.strip_prefix("island-wifi-")).and_then(|rest| rest.split('-').next());
+        if pid.is_some_and(|pid| !Path::new("/proc").join(pid).exists()) {
+            let _ = fs::remove_file(entry.path());
+        }
     }
 }
 
@@ -435,6 +449,22 @@ mod tests {
         assert_eq!(choices.len(), 4);
         assert!(matches!(&choices[1].act, Act::Task(Task::Wifi(Pick::Add(n))) if n.hidden && n.security == Security::Open));
         assert_eq!(Step::Name.next(""), None);
+    }
+
+    #[test]
+    fn password_files_go_when_dropped_or_when_their_island_is_gone() {
+        let dir = std::env::temp_dir().join(format!("island-sweep-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let (dead, ours, other) = (dir.join("island-wifi-999999999-0"), dir.join(format!("island-wifi-{}-7", std::process::id())), dir.join("notes"));
+        for f in [&dead, &ours, &other] {
+            fs::write(f, "x").unwrap();
+        }
+        sweep(&dir);
+        assert!(!dead.exists() && ours.exists() && other.exists());
+        let s = Secret(ours.clone());
+        drop(s);
+        assert!(!ours.exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -125,8 +125,8 @@ pub enum Msg {
     Tray(Vec<bus::TrayItem>),
     Menu(usize, Vec<bus::MenuEntry>),
     Theme,
-    /// What's in a wallpaper still, read on a worker.
-    Colors(colors::Found),
+    /// What's in a wallpaper still, read on a worker, and which read it answers.
+    Colors(u64, colors::Found),
     /// Processes with the camera open.
     Camera(Vec<String>),
     Battery(power::Battery),
@@ -225,13 +225,17 @@ pub struct App {
     had_panel: bool,
     /// The range the calendar's loading or showing.
     calendar_range: Option<(i64, i64)>,
-    /// The still a worker is reading colors from.
+    /// The still a worker was last asked to read colors from, until it answers, and how
+    /// many reads were asked for: only the last one's answer is taken.
     colors_pending: Option<String>,
+    colors_asked: u64,
     under_pointer: Option<wl_surface::WlSurface>,
     model: Model,
     icons: Icons,
     tray_items: Vec<bus::TrayItem>,
     cfg: Config,
+    /// config.toml as last read without error: what a broken edit falls back to.
+    written: Config,
     state: State,
     stats: mpsc::Sender<sys::Cmd>,
     bus: Option<bus::Bus>,
@@ -353,9 +357,24 @@ impl App {
         }
     }
 
-    /// config.toml and what was chosen over it, read again and put on screen.
+    /// config.toml read again. One that doesn't parse leaves the last good one in place,
+    /// and says so where it'll be seen: falling back to defaults looks like a reset.
+    fn reread(&mut self) {
+        match Config::read() {
+            Ok(c) => self.written = c,
+            Err(e) => self.config_broken(e),
+        }
+    }
+
+    fn config_broken(&mut self, e: String) {
+        eprintln!("island: ignoring {}: {e}", Config::path().display());
+        let body = format!("{e}. Kept the settings it had; fix it and run island reload.");
+        self.handle(Msg::Notify(notify::Note::local("island", "config.toml has an error", &body, notify::NoteImage::None)));
+    }
+
+    /// config.toml as last read, and what was chosen over it, put on screen.
     fn configure(&mut self) {
-        let cfg = Config::load(&self.state);
+        let cfg = Config::over(self.written.clone(), &self.state);
         let style = self.state.style(cfg.style);
         // These are fixed when a surface is made.
         let remake = style != self.model.style || cfg.ui.scale != self.cfg.ui.scale
@@ -431,7 +450,8 @@ impl App {
         let have = self.model.colors.as_ref().is_some_and(|c| c.image == image);
         if !have && self.colors_pending.as_ref() != Some(&image) {
             self.colors_pending = Some(image.clone());
-            colors::spawn(image, self.tx.clone());
+            self.colors_asked += 1;
+            colors::spawn(image, self.colors_asked, self.tx.clone());
         }
     }
 
@@ -461,9 +481,9 @@ impl App {
     }
 
     fn choose(&mut self, choices: &[(&str, &str)]) {
-        let written = Config::written();
+        self.reread();
         for (key, value) in choices {
-            if !self.state.choose(&written, key, value) {
+            if !self.state.choose(&self.written, key, value) {
                 eprintln!("island: can't set {key} to {value}");
             }
         }
@@ -487,6 +507,7 @@ impl App {
             }
             // Before the list is built again: it reads this.
             self.save();
+            self.reread();
             self.configure();
         }
         // New surfaces closed it.
@@ -1047,10 +1068,9 @@ impl App {
                     self.retheme();
                 }
             }
-            Msg::Colors(found) => {
-                if self.colors_pending.as_ref() == Some(&found.image) {
-                    self.colors_pending = None;
-                }
+            // An older read can finish after a newer one of the same path, rewritten.
+            Msg::Colors(n, found) if n == self.colors_asked => {
+                self.colors_pending = None;
                 if self.state.image.as_ref() == Some(&found.image) && self.colors_wanted() {
                     self.model.colors = Some(found);
                     self.retheme();
@@ -1058,6 +1078,7 @@ impl App {
                     self.all(false, true);
                 }
             }
+            Msg::Colors(..) => {}
             Msg::Command(c) => self.command(&c),
             Msg::Quit => self.quit = true,
         }
@@ -1074,6 +1095,7 @@ impl App {
             "style" => self.choose_style(self.model.style.next()),
             "sidebar" => self.toggle_sidebar(None),
             "reload" => {
+                self.reread();
                 self.configure();
             }
             "settings" => self.open_palette(Some("settings")),
@@ -2168,7 +2190,11 @@ fn main() {
     }).expect("message source");
 
     let state = State::load();
-    let cfg = Config::load(&state);
+    let (written, broken) = match Config::read() {
+        Ok(c) => (c, None),
+        Err(e) => (Config::default(), Some(e)),
+    };
+    let cfg = Config::over(written.clone(), &state);
     let net_poke = net::spawn(tx.clone());
 
     let wm = wm::detect();
@@ -2205,6 +2231,7 @@ fn main() {
         had_panel: false,
         calendar_range: None,
         colors_pending: None,
+        colors_asked: 0,
         under_pointer: None,
         model: Model { monitors: Vec::new(), clients: Vec::new(), custom: HashMap::new(), weather: None, wm: wm.name(), sys: sys::Snapshot::default(),
                        audio: None, brightness: brightness::read(&cfg.commands), media: None, art_small: None, art_large: None, net: net::State::Unknown, bluetooth: None,
@@ -2219,6 +2246,7 @@ fn main() {
         icons: Icons::new(),
         tray_items: Vec::new(),
         cfg,
+        written,
         state,
         stats: sys::spawn(tx.clone()),
         bus: bus::spawn(tx.clone(), cfg_notifications),
@@ -2240,6 +2268,9 @@ fn main() {
 
 
     app.start_feeds();
+    if let Some(e) = broken {
+        app.config_broken(e);
+    }
     if app.state.image.is_none() {
         app.state.image = app.model.wall.as_ref().and_then(|w| w.image.clone());
     }

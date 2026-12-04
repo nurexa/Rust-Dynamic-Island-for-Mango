@@ -90,6 +90,14 @@ def colors():
     return algorithm if algorithm in COLORS else "palette"
 
 
+def shows_colors():
+    """The island's colors module is on the panel: it reads the still even under `palette`."""
+    try:
+        return "colors" in tomllib.loads(CONFIG.read_text()).get("panel", [])
+    except (OSError, tomllib.TOMLDecodeError, TypeError):
+        return False
+
+
 def hook_command(hook, img, algorithm):
     """`{image}` is the still, quoted; `{colors}` the island's color algorithm. The island
     fills in the same two when it runs the hook itself (src/colors.rs)."""
@@ -452,7 +460,7 @@ def retheme(src, size):
     """Hand the colour-theme hook a full-size still of the wallpaper (never with black bars),
     and tell the island where it is, so its colors module can read it."""
     hook, algorithm = settings()["on_change"], colors()
-    if not hook and algorithm == "palette":
+    if not hook and algorithm == "palette" and not shows_colors():
         return
     img = settings()["cache"] / f"{src.name}.still.png"
     if ffmpeg("-i", str(src), "-frames:v", "1", "-update", "1", "-vf", fit_filter("fill", *size), str(img)):
@@ -623,6 +631,10 @@ def selftest():
         (STORE.parent / "state").write_text("set colors ;rm dominant\n")
         assert colors() == "palette"
         assert hook_command("cp {image} x; a {colors}", Path("/c/it's.png"), "muted") == "cp '/c/it'\"'\"'s.png' x; a muted"
+        # The colors module wants the still even with no hook and the palette's colors.
+        assert not shows_colors()
+        CONFIG.write_text('panel = ["status", "colors"]\n' + CONFIG.read_text())
+        assert shows_colors()
     stuck = subprocess.Popen(["sh", "-c", "trap '' TERM; exec sleep 30"])
     time.sleep(0.2)
     stop(stuck.pid)

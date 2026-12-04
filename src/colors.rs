@@ -208,13 +208,13 @@ pub fn pick(swatches: &[Swatch], algorithm: Algorithm) -> Option<Rgb> {
 
 /// Read a still on a thread of its own and hand back what's in it. Nothing is kept
 /// past the send: the decoded picture is gone before the thread ends.
-pub fn spawn(image: String, tx: crate::Tx) {
+pub fn spawn(image: String, n: u64, tx: crate::Tx) {
     thread::spawn(move || {
         let swatches = decode(Path::new(&image)).map(|px| quantize(&px)).unwrap_or_default();
         if swatches.is_empty() {
             eprintln!("island: can't read colors from {image}");
         }
-        let _ = tx.send(crate::Msg::Colors(Found { image, swatches }));
+        let _ = tx.send(crate::Msg::Colors(n, Found { image, swatches }));
     });
 }
 

@@ -9,6 +9,17 @@ pub fn home() -> PathBuf {
     env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| "/tmp".into())
 }
 
+/// A TOML error on one line, where and what: `line 9, column 1: duplicate key`.
+pub fn brief(e: &dyn std::fmt::Display) -> String {
+    let text = e.to_string();
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+    let at = lines.first().map_or("", |l| l.trim_start_matches("TOML parse error at "));
+    match lines.last() {
+        Some(what) if lines.len() > 1 => format!("{at}: {what}"),
+        _ => at.to_owned(),
+    }
+}
+
 pub fn state_dir() -> PathBuf {
     env::var_os("XDG_STATE_HOME").map(PathBuf::from).unwrap_or_else(|| home().join(".local/state")).join("island")
 }
@@ -549,27 +560,32 @@ impl Config {
         [&self.pill, &self.panel, &self.sidebar, &self.tools].into_iter().flatten().any(|n| n == part)
     }
 
+    /// config.toml as it's written, the defaults if there's none, or what's wrong with it.
+    pub fn read() -> Result<Self, String> {
+        let Ok(src) = fs::read_to_string(Self::path()) else { return Ok(Config::default()) };
+        let c = toml::from_str::<Config>(&src).map_err(|e| brief(&e))?;
+        c.keys.warn();
+        Ok(c)
+    }
+
     /// config.toml as it's written. A broken one mustn't take the bar down with it: complain, use defaults.
     pub fn written() -> Self {
-        let Ok(src) = fs::read_to_string(Self::path()) else { return Config::default() };
-        match toml::from_str::<Config>(&src) {
-            Ok(c) => {
-                c.keys.warn();
-                c
-            }
-            Err(e) => {
-                eprintln!("island: ignoring {}: {e}", Self::path().display());
-                Config::default()
-            }
-        }
+        Self::read().unwrap_or_else(|e| {
+            eprintln!("island: ignoring {}: {e}", Self::path().display());
+            Config::default()
+        })
+    }
+
+    /// `written` under what was chosen on the island.
+    pub fn over(mut written: Config, state: &State) -> Self {
+        state.apply(&mut written);
+        written.finish();
+        written
     }
 
     /// What's written, under what was chosen on the island.
     pub fn load(state: &State) -> Self {
-        let mut c = Self::written();
-        state.apply(&mut c);
-        c.finish();
-        c
+        Self::over(Self::written(), state)
     }
 
     /// How solid backgrounds are in this style.
@@ -717,6 +733,12 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_broken_config_says_where_and_what_on_one_line() {
+        let e = toml::from_str::<Config>("font = \"a\"\npanel = []\npanel = [\"clock\"]\n").unwrap_err();
+        assert_eq!(brief(&e), "line 3, column 1: duplicate key");
+    }
 
     #[test]
     fn config_fills_gaps_and_rejects_nonsense() {

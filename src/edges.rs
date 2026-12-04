@@ -214,8 +214,8 @@ impl Edges {
             let _ = cr.save();
             cr.translate(-x, -y);
             // Straight edges on whole device pixels, where the island's own fill meets them.
-            let px = s.canvas.scale().px();
-            let on = |v: f64| (v * px).round() / px;
+            let scale = s.canvas.scale();
+            let on = |v: f64| scale.on(v);
             if self.style == Style::Glass {
                 let (bx, by, bw, bh) = self.style.band(self.out.0);
                 let (bx, by) = (on(bx), on(by));

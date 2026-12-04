@@ -33,8 +33,15 @@ $BIN reload; sleep .6
 kill -0 $(cat $R/island.pid) && echo "ok   unknown module is skipped"
 $V move 960 22; sleep 1.2; grim $H/run/p3.png; $V move 1500 900; sleep .8
 ok "reload swapped back to the tall default panel" "$(px $H/run/p3.png 690 400 opaque)" yes
-echo 'pill = [' > $C/island/config.toml
+# A broken edit (two `panel` lines, say) keeps the last good config, not the defaults, and says so.
+printf 'pill = ["clock"]\npanel = ["stats"]\n' > $C/island/config.toml
+$BIN reload; sleep .6
+printf 'pill = ["clock"]\npanel = ["stats"]\npanel = ["stats", "audio"]\n' > $C/island/config.toml
 $BIN reload; sleep .5
 kill -0 $(cat $R/island.pid) && echo "ok   broken config keeps it running"
-grep -q 'ignoring' $R/island.log && echo "ok   broken config is reported" || echo "FAIL broken config is reported"
+grep -q 'ignoring.*duplicate key' $R/island.log && echo "ok   broken config is reported" || echo "FAIL broken config is reported"
+grim $H/run/p4.png
+ok "broken config: a note on the island says so" "$(px $H/run/p4.png 757 40 opaque)" yes
+sleep 7; $V move 960 22; sleep 1.2; grim $H/run/p5.png; $V move 1500 900; sleep .8
+ok "broken config: the last good panel stays, not the tall default" "$(px $H/run/p5.png 690 400 opaque)" no
 rm -f $C/island/config.toml; unset XDG_CONFIG_HOME

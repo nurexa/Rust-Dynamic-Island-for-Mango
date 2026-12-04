@@ -18,6 +18,12 @@ impl Scale {
         f64::from(self.buffer) * self.ui
     }
 
+    /// `v` moved to the nearest whole buffer pixel, in units. A straight edge between two
+    /// pixels is a column of half-covered ones, which blur behind it frosts into a hairline.
+    pub fn on(self, v: f64) -> f64 {
+        (v * self.px()).round() / self.px()
+    }
+
     /// Wayland pixels.
     pub fn wl(self, v: f64) -> i32 {
         (v * self.ui).round() as i32

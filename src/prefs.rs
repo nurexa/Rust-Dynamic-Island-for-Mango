@@ -1,7 +1,7 @@
 //! What can be changed from the island itself: a few looks, and every part on or off.
 //! A choice is saved beside the state and holds until that setting's line in
 //! config.toml changes, the same as a style. This is `island set`; Settings writes the file.
-use crate::settings::{Blur, Config};
+use crate::settings::Config;
 use serde::{Serialize, de::DeserializeOwned};
 
 /// What's switched, by key, with what it can be. The first spelling is canonical.
@@ -78,11 +78,7 @@ pub fn get(cfg: &Config, key: &str) -> Option<String> {
         "tint" => word(ui.glass_tint),
         "colors" => word(cfg.colors.algorithm),
         "seed" => word(cfg.colors.seed),
-        "blur" => match ui.blur {
-            Blur::Auto => "auto".into(),
-            Blur::On => "on".into(),
-            Blur::Off => "off".into(),
-        },
+        "blur" => word(ui.blur),
         "opacity" => ui.opacity.map_or("auto".into(), |a| a.to_string()),
         "icons" => if ui.solid_icons { "solid" } else { "outline" }.into(),
         "hover" => on(ui.hover_open),
@@ -99,22 +95,14 @@ pub fn put(cfg: &mut Config, key: &str, value: &str) -> bool {
         "off" => Some(false),
         _ => None,
     };
-    match key {
-        "colors" => return from_word(value).map(|v| cfg.colors.algorithm = v).is_some(),
-        "seed" => return from_word(value).map(|v| cfg.colors.seed = v).is_some(),
-        _ => {}
-    }
-    let ui = &mut cfg.ui;
+    let (ui, colors) = (&mut cfg.ui, &mut cfg.colors);
     match key {
         "scale" => number(crate::scale::MIN, crate::scale::MAX).map(|v| ui.scale = v).is_some(),
+        "blur" => from_word(value).map(|v| ui.blur = v).is_some(),
         "glass" => from_word(value).map(|v| ui.glass = v).is_some(),
         "tint" => from_word(value).map(|v| ui.glass_tint = v).is_some(),
-        "blur" => match value {
-            "auto" => Some(Blur::Auto),
-            "on" => Some(Blur::On),
-            "off" => Some(Blur::Off),
-            _ => None,
-        }.map(|v| ui.blur = v).is_some(),
+        "colors" => from_word(value).map(|v| colors.algorithm = v).is_some(),
+        "seed" => from_word(value).map(|v| colors.seed = v).is_some(),
         "opacity" if value == "auto" => {
             ui.opacity = None;
             true

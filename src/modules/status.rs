@@ -66,18 +66,10 @@ pub fn panel(p: &mut Pen, c: &Ctx, y: f64) -> f64 {
         let y = y + row as f64 * h;
         let cy = y + h / 2.0;
         let mut x = p.w - PAD - 30.0;
-        for (i, (item, icon)) in m.tray.iter().enumerate().take(to).skip(from).rev() {
+        for i in (from..to).rev() {
             let r = (x, y, 30.0, h);
-            match icon {
-                Some((img, false)) => p.image(img, x + 6.0, cy - 9.0, 18.0, 1.0),
-                Some((mask, true)) => {
-                    let s = mask.width() as f64 / 18.0;
-                    mask.set_device_scale(s, s);
-                    p.set(pal.fg, 1.0);
-                    let _ = p.cr.mask_surface(mask, x + 6.0, cy - 9.0);
-                }
-                None => p.letter(&item.title, 18.0, x + 6.0, cy - 9.0, 1.0),
-            }
+            super::rail::tray_icon(p, c, i, x + 6.0, cy - 9.0, 18.0);
+            let item = &m.tray[i].0;
             p.regions.push(Region::new(r, 10.0, Action::TrayClick(i))
                 .right(Action::TrayRight(i)).middle(Action::TrayMiddle(i)).tip(item.title.clone()));
             x -= SLOT;

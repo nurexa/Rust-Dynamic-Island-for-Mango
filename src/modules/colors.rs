@@ -34,12 +34,16 @@ fn dot(p: &Pen, c: Rgb, cx: f64, cy: f64, r: f64) {
     let _ = p.cr.fill();
 }
 
-/// A chip, with a dot of the color it stands for. Returns its width.
+/// Room for a dot before the label, when a chip has one.
+fn lead(swatch: Option<Rgb>) -> f64 {
+    if swatch.is_some() { 13.0 } else { 0.0 }
+}
+
+/// A chip `w` wide, with a dot of the color it stands for.
 #[allow(clippy::too_many_arguments)]
-fn chip(p: &mut Pen, label: &str, swatch: Option<Rgb>, on: bool, cmd: String, tip: &str, x: f64, y: f64) -> f64 {
+fn chip(p: &mut Pen, label: &str, swatch: Option<Rgb>, on: bool, cmd: String, tip: &str, (x, y): (f64, f64), w: f64) {
     let pal = p.pal;
-    let lead = if swatch.is_some() { 13.0 } else { 0.0 };
-    let w = p.width(label, 12.0, Weight::Medium) + 18.0 + lead;
+    let lead = lead(swatch);
     let r = (x, y, w, H);
     p.fill(r, H / 2.0, if on { pal.accent } else { pal.fg }, if on { 0.22 } else { 0.07 });
     if let Some(c) = swatch {
@@ -47,7 +51,6 @@ fn chip(p: &mut Pen, label: &str, swatch: Option<Rgb>, on: bool, cmd: String, ti
     }
     p.text(label, 12.0, Weight::Medium, if on { pal.accent } else { pal.fg }, x + 9.0 + lead, y + H / 2.0, -1.0);
     p.regions.push(Region::new(r, H / 2.0, Action::Cmd(cmd)).tip(tip));
-    w
 }
 
 /// A labelled row of chips, wrapping when they run out of room. Returns the next y.
@@ -59,11 +62,12 @@ fn row<T: Copy + PartialEq>(p: &mut Pen, label: &str, y: f64, chips: &[(&str, T,
     let (mut x, mut y) = (start, y);
     for &(text, value, word, tip) in chips {
         let s = swatch(value);
-        let w = p.width(text, 12.0, Weight::Medium) + 18.0 + if s.is_some() { 13.0 } else { 0.0 };
+        let w = p.width(text, 12.0, Weight::Medium) + 18.0 + lead(s);
         if x > start && x + w > end {
             (x, y) = (start, y + H + 4.0);
         }
-        x += chip(p, text, s, value == now, format!("set {key} {word}"), tip, x, y) + GAP;
+        chip(p, text, s, value == now, format!("set {key} {word}"), tip, (x, y), w);
+        x += w + GAP;
     }
     y + H + 4.0
 }

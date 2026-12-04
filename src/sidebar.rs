@@ -221,8 +221,7 @@ impl Sidebar {
         let (edge, y) = (self.size.0 - self.band, self.middle - h / 2.0);
         // Its straight sides on whole device pixels while it moves, as the island's are:
         // one between two pixels is a half-covered line that blur behind it frosts.
-        let s = self.scale.px();
-        let on = |v: f64| (v * s).round() / s;
+        let on = |v: f64| self.scale.on(v);
         let (x0, y0, y1) = (on(edge - (W * t).min(edge)), on(y), on(y + h));
         (edge - x0, y0, y1 - y0)
     }

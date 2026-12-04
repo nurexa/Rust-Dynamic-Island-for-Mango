@@ -524,7 +524,7 @@ impl Island {
         // Straight edges land on whole device pixels, moving or not: a side that sits
         // between two pixels is a column of half-covered ones, which blur behind it
         // frosts into a hairline. Only the curves are left to antialias.
-        let on = |v: f64| self.on_px(v);
+        let on = |v: f64| self.scale.on(v);
         let (x0, x1, y0, y1) = (on(cx - w / 2.0), on(cx + w / 2.0), on(y), on(y + h));
         let (w, h) = (x1 - x0, y1 - y0);
         let r = lerp(PILL_H / 2.0, PANEL_R, t.clamp(0.0, 1.0));
@@ -536,12 +536,6 @@ impl Island {
     fn extent(&self) -> (f64, f64) {
         let (w, h) = self.surface_size();
         (f64::from(w) / self.scale.ui, f64::from(h) / self.scale.ui)
-    }
-
-    /// The nearest whole device pixel, in units.
-    fn on_px(&self, v: f64) -> f64 {
-        let s = self.scale.px();
-        (v * s).round() / s
     }
 
     /// Where the input region should sit at rest for the current target.
@@ -675,7 +669,14 @@ impl Island {
                     self.ph.target = c.h;
                     self.pw.target = c.w;
                     if switched {
-                        self.leaving = self.panel.take().map(|old| (old, Instant::now()));
+                        // Switched again mid-fade: whichever is more on screen fades out from
+                        // where it is, so nothing jumps to whole or drops out at once.
+                        let s = self.swap();
+                        if s >= 0.5 {
+                            let done = Duration::try_from_secs_f64((1.0 - s) * SWAP / self.time_scale).unwrap_or_default();
+                            let at = Instant::now().checked_sub(done).unwrap_or_else(Instant::now);
+                            self.leaving = self.panel.take().map(|old| (old, at));
+                        }
                     }
                     self.panel = Some(c);
                 }
@@ -818,13 +819,13 @@ impl Island {
                 (Some(at), Some((main_w, bubble))) => {
                     blit(cr, c, sh.x, y, main_w.min(at - style::SPLIT_GAP), PILL_H, a_compact);
                     for l in &c.live {
-                        let x = if l.rect.0 < at { sh.x } else { self.on_px(sh.x + sh.w - c.w) };
+                        let x = if l.rect.0 < at { sh.x } else { self.scale.on(sh.x + sh.w - c.w) };
                         viz::paint(cr, l, (x, y), levels, pal.accent, a_compact * smooth(self.bud.x));
                     }
                     let _ = cr.save();
                     cr.rectangle(bubble, y, sh.x + sh.w - bubble, PILL_H);
                     cr.clip();
-                    blit(cr, c, self.on_px(sh.x + sh.w - c.w), y, c.w, PILL_H, a_compact * smooth(self.bud.x));
+                    blit(cr, c, self.scale.on(sh.x + sh.w - c.w), y, c.w, PILL_H, a_compact * smooth(self.bud.x));
                     let _ = cr.restore();
                 }
                 _ => {
@@ -939,12 +940,12 @@ impl Island {
         }
         let full_h = self.extent().1;
         let (band, end) = if self.flipped {
-            (self.on_px(style::BORDER), full_h - sh.y)
+            (self.scale.on(style::BORDER), full_h - sh.y)
         } else {
-            (self.on_px(self.style.insets().top), sh.y + sh.h)
+            (self.scale.on(self.style.insets().top), sh.y + sh.h)
         };
         // Glass floats, so its band starts below the screen's edge.
-        let top = if self.style == Style::Glass { self.on_px(style::FLOAT) } else { 0.0 };
+        let top = if self.style == Style::Glass { self.scale.on(style::FLOAT) } else { 0.0 };
         let _ = cr.save();
         if self.flipped {
             cr.translate(0.0, full_h);
@@ -973,7 +974,7 @@ impl Island {
         if self.style.attached() {
             // Flat, exactly like the band it's joined to: that's what hides the seam.
             let _ = cr.save();
-            let border = self.on_px(self.style.insets().top);
+            let border = self.scale.on(self.style.insets().top);
             let (full_w, full_h) = self.extent();
             if self.alpha < 1.0 && self.style == Style::Frame {
                 // Two see-through layers would show the border it grows out of as a darker band.
@@ -990,7 +991,7 @@ impl Island {
                 let sx = self.surface_pos().0;
                 let (x, y, w, h) = self.style.band(self.out.0);
                 let (x0, x1) = ((x - sx).max(0.0), (x + w - sx).min(full_w));
-                let (y0, y1) = (self.on_px(y), self.on_px(y + h));
+                let (y0, y1) = (self.scale.on(y), self.scale.on(y + h));
                 cr.rectangle(x0, y0, x1 - x0, y1 - y0);
             }
             cr.set_source_rgba(r, g, b, self.alpha);
@@ -1158,7 +1159,7 @@ impl Island {
     /// time, sharp, and is copied rather than resampled.
     fn panel_at(&self, sh: Shape, c: &Content) -> (f64, f64) {
         let y = if self.opens_down() { sh.y } else { sh.y + sh.h - c.h };
-        (self.on_px(sh.cx - c.w / 2.0), self.on_px(y))
+        (self.scale.on(sh.cx - c.w / 2.0), self.scale.on(y))
     }
 
     fn compact_at(&self, sh: Shape, c: &Content) -> (f64, f64) {
@@ -1169,7 +1170,7 @@ impl Island {
             _ if self.opens_down() => sh.y,
             _ => sh.y + sh.h - PILL_H,
         };
-        (self.on_px(x), self.on_px(y))
+        (self.scale.on(x), self.scale.on(y))
     }
 
     fn hit(&self, (x, y): (f64, f64)) -> Option<usize> {
