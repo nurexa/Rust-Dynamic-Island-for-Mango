@@ -110,8 +110,7 @@ slides that tint along with them.
 
 `[ui] glass` sets how see-through it is while blurred, and `glass_tint` its color:
 `neutral` grey, or `accent`, leaning toward the palette's accent. `fill` makes the whole
-island, bar and frame the accent itself, blurred or not (at least 82% solid while blurred,
-so it reads as the color), with the text in the accent's own ink and the active workspace
+island, bar and frame the accent itself, as glass at the same level as the others, with the text in the accent's own ink and the active workspace
 in that ink in turn. An `opacity` you set
 wins over the level's. Text keeps 4.5:1 over a bright wallpaper at every level: on clear
 the island sinks darker to make room for it.

@@ -48,7 +48,7 @@ for t in neutral accent; do island set tint $t; sleep 1; shot tint-$t; panel tin
 ok "the accent tint warms the glass" "$(bar tint-accent | awk -v n="$(bar tint-neutral)" '{split(n, a, " "); print ($1 - $3 > a[1] - a[3]) ? "warmer" : "not warmer"}')" warmer
 # Filled, the bar is the orange accent itself, over the blue sky: red well above blue.
 island set tint fill; sleep 1; shot tint-fill; panel tint-fill; echo "     tint fill: bar $(bar tint-fill)"
-ok "the fill tint makes the bar the accent" "$(bar tint-fill | awk '{print ($1 - $3 > 80) ? "accent" : "not accent"}')" accent
+ok "the fill tint makes the bar the accent, as glass" "$(bar tint-fill | awk '{print ($1 - $3 > 40) ? "accent" : "not accent"}')" accent
 island set tint neutral; cp $R/palette.bak $P; sleep .6
 
 for a in dominant vibrant brightest muted palette; do

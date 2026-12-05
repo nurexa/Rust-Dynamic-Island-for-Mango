@@ -348,9 +348,6 @@ impl Glass {
     }
 }
 
-/// The least of a glass level that `Tint::Fill` keeps.
-const FILL_ALPHA: f64 = 0.82;
-
 /// What color see-through glass is, or with `Fill` the island whatever it's made of.
 #[derive(serde::Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
 #[serde(rename_all = "lowercase")]
@@ -593,15 +590,13 @@ impl Config {
         Self::over(Self::written(), state)
     }
 
-    /// How solid backgrounds are in this style. Filled with the accent, the glass levels
-    /// keep enough of it to read as the accent; an opacity you set is still yours.
+    /// How solid backgrounds are in this style, filled or not; an opacity you set is still yours.
     pub fn alpha(&self, style: Style) -> f64 {
         let level = match () {
             _ if self.blurred(style) => self.ui.glass.alpha(),
             _ if style == Style::Glass => 0.88,
             _ => 1.0,
         };
-        let level = if self.ui.glass_tint == Tint::Fill { level.max(FILL_ALPHA) } else { level };
         self.ui.opacity.unwrap_or(level)
     }
 
